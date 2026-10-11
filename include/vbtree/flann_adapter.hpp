@@ -11,10 +11,11 @@ class FlannKDTree {
 public:
     FlannKDTree() = default;
 
-    void build(const Dataset& points, int leaf_max_size = 10) {
+    void build(const Dataset& points, int num_trees = 1) {
         auto start = std::chrono::high_resolution_clock::now();
         num_points_ = points.size();
         dim_ = points.empty() ? 0 : points[0].size();
+        num_trees_ = num_trees;
 
         flat_data_.resize(num_points_ * dim_);
         for (size_t i = 0; i < num_points_; ++i) {
@@ -24,16 +25,17 @@ public:
         }
 
         flann_dataset_ = std::make_unique<flann::Matrix<float>>(flat_data_.data(), num_points_, dim_);
-        // KDTreeSingleIndexParams represents a standard single kd-tree
+        // KDTreeIndexParams implements David Lowe's Best-Bin-First (BBF) approximate KD-Tree
+        // with configurable tree count (1 = standard single KD-tree, 4 = randomized forest)
         index_ = std::make_unique<flann::Index<flann::L2<float>>>(
-            *flann_dataset_, flann::KDTreeSingleIndexParams(leaf_max_size));
+            *flann_dataset_, flann::KDTreeIndexParams(num_trees));
         index_->buildIndex();
 
         auto end = std::chrono::high_resolution_clock::now();
         build_time_ms_ = std::chrono::duration<double, std::milli>(end - start).count();
     }
 
-    int query(const Point& q, int checks = -1) const {
+    int query(const Point& q, int checks = 32, float eps = 0.0f) const {
         assert(index_ != nullptr);
         std::vector<float> query_flat = q;
         flann::Matrix<float> query_mat(query_flat.data(), 1, dim_);
@@ -43,7 +45,7 @@ public:
         flann::Matrix<int> indices_mat(indices.data(), 1, 1);
         flann::Matrix<float> dists_mat(dists.data(), 1, 1);
 
-        flann::SearchParams params(checks);
+        flann::SearchParams params(checks, eps);
         index_->knnSearch(query_mat, indices_mat, dists_mat, 1, params);
 
         return indices[0];
@@ -53,9 +55,14 @@ public:
         return build_time_ms_;
     }
 
+    int get_num_trees() const {
+        return num_trees_;
+    }
+
 private:
     size_t num_points_ = 0;
     size_t dim_ = 0;
+    int num_trees_ = 1;
     std::vector<float> flat_data_;
     std::unique_ptr<flann::Matrix<float>> flann_dataset_;
     std::unique_ptr<flann::Index<flann::L2<float>>> index_;
@@ -63,4 +70,3 @@ private:
 };
 
 } // namespace vbtree
-

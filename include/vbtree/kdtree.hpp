@@ -32,12 +32,13 @@ public:
         build_time_ms_ = std::chrono::duration<double, std::milli>(end - start).count();
     }
 
-    int query(const Point& q) const {
+    int query(const Point& q, int max_checks = -1, float eps = 0.0f) const {
         assert(root_ != nullptr);
         int best_idx = -1;
         float best_dist_sq = std::numeric_limits<float>::infinity();
+        int checks_count = 0;
 
-        search_recursive(root_.get(), q, best_idx, best_dist_sq);
+        search_recursive(root_.get(), q, best_idx, best_dist_sq, checks_count, max_checks, eps);
         return best_idx;
     }
 
@@ -70,9 +71,12 @@ private:
         return node;
     }
 
-    void search_recursive(const KDNode* node, const Point& q, int& best_idx, float& best_dist_sq) const {
+    void search_recursive(const KDNode* node, const Point& q, int& best_idx, float& best_dist_sq,
+                          int& checks_count, int max_checks, float eps) const {
         if (!node) return;
+        if (max_checks > 0 && checks_count >= max_checks) return;
 
+        checks_count++;
         const Point& pt = (*points_)[node->point_idx];
         float d2 = dist_sq(q, pt);
         if (d2 < best_dist_sq) {
@@ -86,11 +90,14 @@ private:
         const KDNode* first = (diff <= 0.0f) ? node->left.get() : node->right.get();
         const KDNode* second = (diff <= 0.0f) ? node->right.get() : node->left.get();
 
-        search_recursive(first, q, best_idx, best_dist_sq);
+        search_recursive(first, q, best_idx, best_dist_sq, checks_count, max_checks, eps);
 
-        // Backtracking check
-        if (diff * diff < best_dist_sq) {
-            search_recursive(second, q, best_idx, best_dist_sq);
+        if (max_checks > 0 && checks_count >= max_checks) return;
+
+        // Backtracking check with optional (1 + eps) relaxation
+        float threshold = (eps > 0.0f) ? (best_dist_sq / ((1.0f + eps) * (1.0f + eps))) : best_dist_sq;
+        if (diff * diff < threshold) {
+            search_recursive(second, q, best_idx, best_dist_sq, checks_count, max_checks, eps);
         }
     }
 
@@ -101,4 +108,3 @@ private:
 };
 
 } // namespace vbtree
-
