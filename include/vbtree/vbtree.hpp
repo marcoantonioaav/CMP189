@@ -84,13 +84,12 @@ public:
         assert(root_ != nullptr);
         assert(q.size() == dim_);
 
-        // Project query onto Omega in O(d) if outside (Definition 1)
-        Point clamped_q = global_box_.clamped(q);
-
         const VBNode* curr = root_.get();
         // Strict descending search in O(h) with zero backtracking (Algorithm 2)
         while (!curr->is_leaf()) {
-            if (clamped_q[curr->split_axis] <= curr->split_val) {
+            size_t axis = curr->split_axis;
+            float q_val = std::clamp(q[axis], global_box_.min_bound[axis], global_box_.max_bound[axis]);
+            if (q_val <= curr->split_val) {
                 curr = curr->left.get();
             } else {
                 curr = curr->right.get();
