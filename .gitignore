@@ -1,0 +1,5 @@
+build/
+docs/
+results/
+__pycache__/
+*.o
