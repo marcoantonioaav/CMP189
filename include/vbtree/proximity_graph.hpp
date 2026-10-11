@@ -26,6 +26,11 @@ public:
 
     ProximityGraph() = default;
 
+    void clear() {
+        adj.clear();
+        adj.shrink_to_fit();
+    }
+
     void build(const Dataset& points,
                size_t k_pool = 64,
                size_t max_degree = 24,

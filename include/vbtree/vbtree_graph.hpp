@@ -70,14 +70,22 @@ public:
         stats_.total_build_time_ms = std::chrono::duration<double, std::milli>(tree_end - total_start).count();
 
         collect_stats();
+
+        // 5. Free proximity graph and distance caches from memory (Section 6.3)
+        // In the VB-Tree-Graph formulation, the proximity graph serves strictly as
+        // an offline oracle during tree construction. At query time, search proceeds
+        // strictly down the orthogonal decision tree in O(h) with zero backtracking (Algorithm 2).
+        graph_.clear();
+        norms_sq_.clear();
+        norms_sq_.shrink_to_fit();
     }
 
+    // Algorithm 2: strict descending search in O(h) with zero backtracking
     int query(const Point& q) const {
         assert(root_ != nullptr);
         assert(q.size() == dim_);
 
         const VBNode* curr = root_.get();
-        // Strict descending search in O(h) with zero backtracking (Algorithm 2)
         while (!curr->is_leaf()) {
             size_t axis = curr->split_axis;
             float q_val = std::clamp(q[axis], global_box_.min_bound[axis], global_box_.max_bound[axis]);
@@ -90,29 +98,10 @@ public:
         return curr->representative_idx;
     }
 
-    // Graph-refined query: strict O(h) tree descent to leaf entry point followed by k-hop greedy walk on NG(p)
-    int query_with_graph(const Point& q, int max_hops = 2) const {
-        int curr = query(q);
-        if (max_hops <= 0 || !points_) return curr;
-
-        float curr_d = dist_sq(q, (*points_)[curr]);
-        for (int hop = 0; hop < max_hops; ++hop) {
-            int best_nb = -1;
-            float best_d = curr_d;
-
-            for (int nb : graph_.adj[curr]) {
-                float d = dist_sq(q, (*points_)[nb]);
-                if (d < best_d) {
-                    best_d = d;
-                    best_nb = nb;
-                }
-            }
-
-            if (best_nb == -1) break;
-            curr = best_nb;
-            curr_d = best_d;
-        }
-        return curr;
+    // Legacy compatibility alias: returns query(q) as VB-Tree-Graph does not navigate the graph at query time
+    int query_with_graph(const Point& q, int max_hops = 0) const {
+        (void)max_hops;
+        return query(q);
     }
 
     const VBTreeGraphStats& get_stats() const {
@@ -131,7 +120,8 @@ private:
     std::unique_ptr<VBNode> build_node(const HyperRectangle& box,
                                        const std::vector<int>& pin,
                                        int inherited_pstar,
-                                       size_t depth) {
+                                       size_t depth,
+                                       size_t empty_depth = 0) {
         auto node = std::make_unique<VBNode>();
         Point c_R = box.centroid();
 
@@ -147,7 +137,7 @@ private:
                 }
             }
         } else {
-            // For empty box (|Pin| == 0), refine p* using the graph oracle:
+            // For empty box (|Pin| == 0), refine p* using the graph oracle (Section 6.2):
             // choose closest candidate among inherited p* and its graph neighbors NG(p*)
             float min_dist_c = dist_sq(c_R, (*points_)[p_star]);
             for (int nb : graph_.adj[p_star]) {
@@ -157,9 +147,6 @@ private:
                     p_star = nb;
                 }
             }
-            node->representative_idx = p_star;
-            node->leaf_type = LeafType::APPROXIMATE;
-            return node;
         }
         node->representative_idx = p_star;
 
@@ -167,8 +154,24 @@ private:
         // Pcand(u) = NG(p*)
         const std::vector<int>& pcand = graph_.adj[p_star];
 
-        // 3. Voronoi Containment Check against graph neighbors (Section 6.2)
+        // 3. Exact Voronoi Leaf Check (Proposition 2 & Theorem 1)
         if (pin.size() <= 1) {
+            // Check Proposition 2: if all competitors have Dmin > Dmax(p*), p* strictly owns the box
+            float d_max_sq_star = box.dist_sq_max((*points_)[p_star]);
+            bool any_competitor_survives = false;
+            for (int pj_idx : pcand) {
+                if (pj_idx == p_star) continue;
+                if (box.dist_sq_min((*points_)[pj_idx]) <= d_max_sq_star) {
+                    any_competitor_survives = true;
+                    break;
+                }
+            }
+            if (!any_competitor_survives) {
+                node->leaf_type = LeafType::EXACT;
+                return node;
+            }
+
+            // Analytical halfspace containment check (Theorem 1)
             bool contained = true;
             const Point& pt_star = (*points_)[p_star];
             float norm_sq_star = norms_sq_[p_star];
@@ -189,18 +192,19 @@ private:
             }
         }
 
-        // 4. Mixed Error Bound Stopping Check (Theorem 2)
+        // 4. Mixed Error Bound Stopping Check (Theorem 2 & Eq. 25 log(1/eps) bound)
         float diam_box = box.diameter();
         float dist_c_pstar = dist_l2(c_R, (*points_)[p_star]);
         float approx_threshold = (2.0f * params_.epsilon / (2.0f + params_.epsilon)) * dist_c_pstar;
         float stop_thresh = std::max(params_.tau_min, approx_threshold);
 
-        if (diam_box <= stop_thresh || depth >= params_.max_depth) {
+        size_t max_empty_depth = std::min<size_t>(6, std::max<size_t>(2, static_cast<size_t>(std::ceil(std::log2(2.0f / std::max(params_.epsilon, 1e-4f))))));
+        if (diam_box <= stop_thresh || depth >= params_.max_depth || (pin.empty() && empty_depth >= max_empty_depth)) {
             node->leaf_type = LeafType::APPROXIMATE;
             return node;
         }
 
-        // 5. Adaptive Split Selection
+        // 5. Adaptive Split Selection (Section 4.1)
         size_t split_axis = 0;
         float max_len = box.max_bound[0] - box.min_bound[0];
         for (size_t j = 1; j < dim_; ++j) {
@@ -245,24 +249,36 @@ private:
                 split_axis = k_cand;
             }
         } else if (!pcand.empty()) {
-            // Compare p* against closest graph neighbor
-            int p_second = pcand[0];
-            size_t k_cand = 0;
-            float max_diff = -1.0f;
-            for (size_t j = 0; j < dim_; ++j) {
-                float diff = std::abs((*points_)[p_star][j] - (*points_)[p_second][j]);
-                if (diff > max_diff) {
-                    max_diff = diff;
-                    k_cand = j;
+            // Find closest competitor p2 in pcand \ {p*} to centroid (Section 4.1)
+            int p_second = -1;
+            float min_d2 = std::numeric_limits<float>::infinity();
+            for (int nb : pcand) {
+                if (nb == p_star) continue;
+                float d2 = dist_sq(c_R, (*points_)[nb]);
+                if (d2 < min_d2) {
+                    min_d2 = d2;
+                    p_second = nb;
                 }
             }
-            float k_cand_len = box.max_bound[k_cand] - box.min_bound[k_cand];
-            if (max_len <= 2.0f * k_cand_len) {
-                split_axis = k_cand;
+
+            if (p_second != -1) {
+                size_t k_cand = 0;
+                float max_diff = -1.0f;
+                for (size_t j = 0; j < dim_; ++j) {
+                    float diff = std::abs((*points_)[p_star][j] - (*points_)[p_second][j]);
+                    if (diff > max_diff) {
+                        max_diff = diff;
+                        k_cand = j;
+                    }
+                }
+                float k_cand_len = box.max_bound[k_cand] - box.min_bound[k_cand];
+                if (max_len <= 2.0f * k_cand_len) {
+                    split_axis = k_cand;
+                }
             }
         }
 
-        // Split coordinate
+        // Split coordinate calculation (Section 4.1)
         float split_val = 0.5f * (box.min_bound[split_axis] + box.max_bound[split_axis]);
 
         if (pin.size() >= 2) {
@@ -279,11 +295,15 @@ private:
                 split_val = cand_m;
             }
         } else if (pin.size() == 1) {
+            // Midpoint between point coordinate and furthest boundary (Section 4.1)
             float pt_coord = (*points_)[pin[0]][split_axis];
             float dist_min = pt_coord - box.min_bound[split_axis];
             float dist_max = box.max_bound[split_axis] - pt_coord;
             float furthest_bound = (dist_min > dist_max) ? box.min_bound[split_axis] : box.max_bound[split_axis];
             split_val = 0.5f * (pt_coord + furthest_bound);
+        } else {
+            // Geometric axial midpoint for empty box (Section 4.1)
+            split_val = 0.5f * (box.min_bound[split_axis] + box.max_bound[split_axis]);
         }
 
         float eps_gap = 1e-6f * (box.max_bound[split_axis] - box.min_bound[split_axis]);
@@ -307,8 +327,11 @@ private:
             }
         }
 
-        node->left = build_node(left_box, pin_left, p_star, depth + 1);
-        node->right = build_node(right_box, pin_right, p_star, depth + 1);
+        size_t next_empty_left = pin_left.empty() ? (pin.empty() ? empty_depth + 1 : 1) : 0;
+        size_t next_empty_right = pin_right.empty() ? (pin.empty() ? empty_depth + 1 : 1) : 0;
+
+        node->left = build_node(left_box, pin_left, p_star, depth + 1, next_empty_left);
+        node->right = build_node(right_box, pin_right, p_star, depth + 1, next_empty_right);
 
         return node;
     }

@@ -63,11 +63,11 @@ class VBTreeGraph:
         return self
 
     def query(self, q, max_hops=0):
-        """Find nearest neighbor for point q. max_hops=0 uses strict O(h) descending traversal."""
+        """Find nearest neighbor for point q using strict O(h) descending tree traversal (Algorithm 2)."""
         return _vbtree.vbtree_graph_query(self._handle, q, max_hops)
 
     def predict(self, queries, max_hops=0):
-        """Batch query. max_hops=0 uses strict zero-backtracking descent; max_hops>0 uses graph walk."""
+        """Batch query nearest neighbors using strict O(h) zero-backtracking descent (Algorithm 2)."""
         return _vbtree.vbtree_graph_predict(self._handle, queries, max_hops)
 
     def get_stats(self):
