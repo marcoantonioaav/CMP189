@@ -1,0 +1,31 @@
+import os
+import subprocess
+from setuptools import setup, find_packages, Extension
+from setuptools.command.build_ext import build_ext
+
+
+class CMakeBuild(build_ext):
+    def build_extension(self, ext):
+        ext_dir = os.path.abspath(os.path.dirname(self.get_ext_fullpath(ext.name)))
+        cmake_args = [
+            f"-DCMAKE_LIBRARY_OUTPUT_DIRECTORY={ext_dir}",
+            f"-DPYTHON_EXECUTABLE={os.sys.executable}",
+            "-DCMAKE_BUILD_TYPE=Release"
+        ]
+        build_temp = os.path.abspath(self.build_temp)
+        os.makedirs(build_temp, exist_ok=True)
+        subprocess.check_call(["cmake", os.path.abspath(".")] + cmake_args, cwd=build_temp)
+        subprocess.check_call(["cmake", "--build", ".", "--target", "_vbtree"], cwd=build_temp)
+
+
+setup(
+    name="vbtree",
+    version="0.2.0",
+    description="Voronoi-Bounded Partition Tree (VB-Tree) and KD-Tree spatial search library",
+    packages=find_packages(where="python"),
+    package_dir={"": "python"},
+    ext_modules=[Extension("_vbtree", sources=[])],
+    cmdclass={"build_ext": CMakeBuild},
+    python_requires=">=3.8",
+)
+
