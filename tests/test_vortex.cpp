@@ -1,0 +1,142 @@
+#include "vortex/types.hpp"
+#include "vortex/proximity_graph.hpp"
+#include "vortex/vortex.hpp"
+#include "vortex/flann_adapter.hpp"
+#include <iostream>
+#include <cassert>
+#include <random>
+
+using namespace vortex;
+
+void test_hyperrectangle() {
+    Point min_b = {0.0f, 0.0f};
+    Point max_b = {2.0f, 2.0f};
+    HyperRectangle box(min_b, max_b);
+
+    Point c = box.centroid();
+    assert(std::abs(c[0] - 1.0f) < 1e-5f);
+    assert(std::abs(c[1] - 1.0f) < 1e-5f);
+
+    float diam = box.diameter();
+    assert(std::abs(diam - std::sqrt(8.0f)) < 1e-5f);
+
+    Point p_inside = {1.0f, 1.0f};
+    assert(box.dist_sq_min(p_inside) == 0.0f);
+
+    Point p_outside = {3.0f, 1.0f};
+    assert(std::abs(box.dist_sq_min(p_outside) - 1.0f) < 1e-5f);
+
+    auto [left, right] = box.split(0, 1.0f);
+    assert(left.max_bound[0] == 1.0f);
+    assert(right.min_bound[0] == 1.0f);
+
+    std::cout << "[PASS] test_hyperrectangle\n";
+}
+
+void test_analytical_containment_theorem1() {
+    // Two sites: p1 = (0, 0), p2 = (2, 0)
+    // Bisector is x = 1.
+    // Halfspace H_12 (closer to p1): x <= 1.
+    Point p1 = {0.0f, 0.0f};
+    Point p2 = {2.0f, 0.0f};
+    float n1 = norm_sq(p1);
+    float n2 = norm_sq(p2);
+
+    // Box [0, 0.5] x [0, 0.5] is strictly in H_12
+    HyperRectangle box_inside({0.0f, 0.0f}, {0.5f, 0.5f});
+    assert(is_box_contained_in_halfspace(box_inside, p1, p2, n1, n2) == true);
+
+    // Box [0, 1.5] x [0, 0.5] crosses bisector x = 1 -> not contained
+    HyperRectangle box_cross({0.0f, 0.0f}, {1.5f, 0.5f});
+    assert(is_box_contained_in_halfspace(box_cross, p1, p2, n1, n2) == false);
+
+    // Box [1.2, 1.8] x [0, 0.5] is on the wrong side
+    HyperRectangle box_outside({1.2f, 0.0f}, {1.8f, 0.5f});
+    assert(is_box_contained_in_halfspace(box_outside, p1, p2, n1, n2) == false);
+
+    std::cout << "[PASS] test_analytical_containment_theorem1\n";
+}
+
+void test_proximity_graph_rng() {
+    Dataset pts = {
+        {0.0f, 0.0f},
+        {1.0f, 0.0f},
+        {2.0f, 0.0f},
+        {3.0f, 0.0f}
+    };
+    ProximityGraph g;
+    // For 1D points on a line, RNG edges only connect adjacent points
+    g.build(pts, 3, 2, 0, 4, 42);
+
+    // Point 1 (at x=1) should connect to 0 and 2
+    const auto& adj1 = g.adj[1];
+    bool has0 = std::find(adj1.begin(), adj1.end(), 0) != adj1.end();
+    bool has2 = std::find(adj1.begin(), adj1.end(), 2) != adj1.end();
+    assert(has0 && has2);
+
+    std::cout << "[PASS] test_proximity_graph_rng\n";
+}
+
+void test_vortex_end_to_end() {
+    Dataset pts = {
+        {0.1f, 0.1f},
+        {0.9f, 0.1f},
+        {0.1f, 0.9f},
+        {0.9f, 0.9f}
+    };
+
+    VortexParams params;
+    params.epsilon = 0.01f;
+    params.tau_factor = 0.001f;
+    params.max_depth = 16;
+    params.k_pool = 3;
+    params.max_degree = 3;
+    params.min_degree = 3; // complete graph for 4 points
+    params.enable_coalescing = true;
+    params.enable_buckets = true;
+
+    VortexIndex index;
+    index.build(pts, params);
+
+    assert(index.query({0.15f, 0.15f}) == 0);
+    assert(index.query({0.85f, 0.15f}) == 1);
+    assert(index.query({0.15f, 0.85f}) == 2);
+    assert(index.query({0.85f, 0.85f}) == 3);
+
+    const auto& stats = index.get_stats();
+    assert(stats.leaf_nodes > 0);
+    assert(stats.total_nodes > 0);
+
+    std::cout << "[PASS] test_vortex_end_to_end\n";
+}
+
+void test_flann_kd_tree() {
+    Dataset pts = {
+        {0.1f, 0.1f},
+        {0.9f, 0.1f},
+        {0.1f, 0.9f},
+        {0.9f, 0.9f}
+    };
+
+    FlannKDTree flann;
+    flann.build(pts, 1);
+
+    assert(flann.query({0.15f, 0.15f}, 32) == 0);
+    assert(flann.query({0.85f, 0.15f}, 32) == 1);
+    assert(flann.query({0.15f, 0.85f}, 32) == 2);
+    assert(flann.query({0.85f, 0.85f}, 32) == 3);
+
+    std::cout << "[PASS] test_flann_kd_tree\n";
+}
+
+int main() {
+    std::cout << "Running VORTEX C++ unit tests...\n";
+    test_hyperrectangle();
+    test_analytical_containment_theorem1();
+    test_proximity_graph_rng();
+    test_vortex_end_to_end();
+    test_flann_kd_tree();
+    std::cout << "All VORTEX C++ unit tests PASSED!\n";
+    return 0;
+}
+

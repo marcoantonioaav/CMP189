@@ -4,8 +4,10 @@
 #include <flann/flann.hpp>
 #include <chrono>
 #include <vector>
+#include <memory>
+#include <cassert>
 
-namespace vbtree {
+namespace vortex {
 
 class FlannKDTree {
 public:
@@ -25,8 +27,6 @@ public:
         }
 
         flann_dataset_ = std::make_unique<flann::Matrix<float>>(flat_data_.data(), num_points_, dim_);
-        // KDTreeIndexParams implements David Lowe's Best-Bin-First (BBF) approximate KD-Tree
-        // with configurable tree count (1 = standard single KD-tree, 4 = randomized forest)
         index_ = std::make_unique<flann::Index<flann::L2<float>>>(
             *flann_dataset_, flann::KDTreeIndexParams(num_trees));
         index_->buildIndex();
@@ -69,4 +69,5 @@ private:
     double build_time_ms_ = 0.0;
 };
 
-} // namespace vbtree
+} // namespace vortex
+

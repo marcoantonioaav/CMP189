@@ -15,17 +15,16 @@ class CMakeBuild(build_ext):
         build_temp = os.path.abspath(self.build_temp)
         os.makedirs(build_temp, exist_ok=True)
         subprocess.check_call(["cmake", os.path.abspath(".")] + cmake_args, cwd=build_temp)
-        subprocess.check_call(["cmake", "--build", ".", "--target", "_vbtree"], cwd=build_temp)
+        subprocess.check_call(["cmake", "--build", ".", "--target", "_vortex"], cwd=build_temp)
 
 
 setup(
-    name="vbtree",
-    version="0.2.0",
-    description="Voronoi-Bounded Partition Tree (VB-Tree) and KD-Tree spatial search library",
+    name="vortex",
+    version="1.0.0",
+    description="VORTEX: Voronoi Tree Index for Exact and (1+eps)-Approximate Nearest Neighbor Search",
     packages=find_packages(where="python"),
     package_dir={"": "python"},
-    ext_modules=[Extension("_vbtree", sources=[])],
+    ext_modules=[Extension("_vortex", sources=[])],
     cmdclass={"build_ext": CMakeBuild},
     python_requires=">=3.8",
 )
-

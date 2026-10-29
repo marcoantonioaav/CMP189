@@ -6,9 +6,9 @@
 #include <algorithm>
 #include <unordered_set>
 #include <chrono>
-#include <iostream>
+#include <cassert>
 
-namespace vbtree {
+namespace vortex {
 
 struct Neighbor {
     int id = -1;
@@ -34,6 +34,7 @@ public:
     void build(const Dataset& points,
                size_t k_pool = 64,
                size_t max_degree = 24,
+               size_t min_degree = 0,
                size_t nndescent_iters = 6,
                uint32_t seed = 42) {
         auto start = std::chrono::high_resolution_clock::now();
@@ -42,6 +43,7 @@ public:
 
         k_pool = std::min(k_pool, n - 1);
         max_degree = std::min(max_degree, n - 1);
+        min_degree = std::min(min_degree, max_degree);
 
         // 1. Initialize random candidate pools for NN-Descent
         std::mt19937 rng(seed);
@@ -52,7 +54,6 @@ public:
             chosen.insert(static_cast<int>(i));
             pools[i].reserve(k_pool);
 
-            // Random initialization
             while (pools[i].size() < k_pool) {
                 int cand = rng() % n;
                 if (chosen.insert(cand).second) {
@@ -68,7 +69,6 @@ public:
             size_t updates = 0;
 
             for (size_t i = 0; i < n; ++i) {
-                // Examine pairs of neighbors in pool[i]
                 size_t pool_sz = pools[i].size();
                 for (size_t u_idx = 0; u_idx < pool_sz; ++u_idx) {
                     int u = pools[i][u_idx].id;
@@ -78,9 +78,7 @@ public:
 
                         float d_uv = dist_l2(points[u], points[v]);
 
-                        // Try updating u's pool with v
                         updates += try_insert(pools[u], v, d_uv, k_pool);
-                        // Try updating v's pool with u
                         updates += try_insert(pools[v], u, d_uv, k_pool);
                     }
                 }
@@ -89,16 +87,24 @@ public:
             if (updates == 0) break;
         }
 
-        // 3. RNG Angular Occlusion Pruning (Equation 23)
+        // 3. RNG Angular Occlusion Pruning (Section 5.1, Eq. 23)
         // ||u - v||_2 < ||p - v||_2 rejects v
         adj.resize(n);
         for (size_t i = 0; i < n; ++i) {
             std::vector<int>& pruned = adj[i];
             pruned.reserve(max_degree);
 
-            for (const auto& cand : pools[i]) {
-                int v = cand.id;
-                float d_pv = cand.dist;
+            // Directly keep the first min_degree closest candidates without occlusion pruning
+            size_t direct_count = std::min(min_degree, pools[i].size());
+            for (size_t k = 0; k < direct_count; ++k) {
+                pruned.push_back(pools[i][k].id);
+            }
+
+            // Occlusion pruning for remaining candidates
+            for (size_t k = direct_count; k < pools[i].size(); ++k) {
+                if (pruned.size() >= max_degree) break;
+                int v = pools[i][k].id;
+                float d_pv = pools[i][k].dist;
                 bool occluded = false;
 
                 for (int u : pruned) {
@@ -111,7 +117,6 @@ public:
 
                 if (!occluded) {
                     pruned.push_back(v);
-                    if (pruned.size() >= max_degree) break;
                 }
             }
         }
@@ -127,10 +132,9 @@ public:
         }
 
         // Cap symmetrized degree to at most 2 * max_degree to preserve sparsity
-        size_t max_sym_degree = max_degree * 2;
+        size_t max_sym_degree = std::max(max_degree * 2, min_degree);
         for (size_t i = 0; i < n; ++i) {
             if (sym_adj[i].size() > max_sym_degree) {
-                // Sort by distance to points[i] and keep closest
                 std::sort(sym_adj[i].begin(), sym_adj[i].end(),
                           [&points, i](int a, int b) {
                               return dist_sq(points[i], points[a]) < dist_sq(points[i], points[b]);
@@ -148,21 +152,23 @@ public:
 private:
     static size_t try_insert(std::vector<Neighbor>& pool, int new_id, float new_dist, size_t capacity) {
         for (const auto& nb : pool) {
-            if (nb.id == new_id) return 0; // already present
+            if (nb.id == new_id) return 0;
         }
 
         if (pool.size() < capacity) {
-            pool.push_back({new_id, new_dist});
-            std::sort(pool.begin(), pool.end());
+            Neighbor nb{new_id, new_dist};
+            auto it = std::lower_bound(pool.begin(), pool.end(), nb);
+            pool.insert(it, nb);
             return 1;
         } else if (new_dist < pool.back().dist) {
-            pool.back() = {new_id, new_dist};
-            std::sort(pool.begin(), pool.end());
+            pool.pop_back();
+            Neighbor nb{new_id, new_dist};
+            auto it = std::lower_bound(pool.begin(), pool.end(), nb);
+            pool.insert(it, nb);
             return 1;
         }
         return 0;
     }
 };
 
-} // namespace vbtree
-
+} // namespace vortex
