@@ -44,6 +44,12 @@ class Vortex:
         Hybrid oblique boundary bisector cuts (Extension 5).
     enable_buckets : bool, default=True
         RNG-enriched multi-representative candidate buckets at approximate leaves (Extension 6).
+    use_graph : bool, default=True
+        Whether to use the Proximity Graph Oracle (Extension 1) or Baseline Canonical Algorithm 1.
+    domain_min : list of float, optional
+        Predefined compact domain lower bounds Omega (Definition 1).
+    domain_max : list of float, optional
+        Predefined compact domain upper bounds Omega (Definition 1).
     """
 
     def __init__(self,
@@ -58,7 +64,10 @@ class Vortex:
                  iters=6,
                  enable_coalescing=True,
                  enable_oblique=False,
-                 enable_buckets=True):
+                 enable_buckets=True,
+                 use_graph=True,
+                 domain_min=None,
+                 domain_max=None):
         self.epsilon = float(epsilon)
         self.tau_factor = float(tau_factor)
         self.tau_min = float(tau_min)
@@ -71,6 +80,9 @@ class Vortex:
         self.enable_coalescing = bool(enable_coalescing)
         self.enable_oblique = bool(enable_oblique)
         self.enable_buckets = bool(enable_buckets)
+        self.use_graph = bool(use_graph)
+        self.domain_min = domain_min
+        self.domain_max = domain_max
 
         self._handle = _vortex.vortex_create()
         self.stats = {}
@@ -91,7 +103,10 @@ class Vortex:
             self.iters,
             int(self.enable_coalescing),
             int(self.enable_oblique),
-            int(self.enable_buckets)
+            int(self.enable_buckets),
+            int(self.use_graph),
+            self.domain_min,
+            self.domain_max
         )
         return self
 

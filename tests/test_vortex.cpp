@@ -129,12 +129,45 @@ void test_flann_kd_tree() {
     std::cout << "[PASS] test_flann_kd_tree\n";
 }
 
+void test_vortex_canonical_algorithm1() {
+    Dataset pts = {
+        {0.1f, 0.1f},
+        {0.9f, 0.1f},
+        {0.1f, 0.9f},
+        {0.9f, 0.9f}
+    };
+
+    VortexParams params;
+    params.use_graph = false; // Baseline Canonical Algorithm 1
+    params.domain_min = {0.0f, 0.0f};
+    params.domain_max = {1.0f, 1.0f};
+    params.epsilon = 0.01f;
+    params.tau_factor = 0.001f;
+    params.max_depth = 16;
+    params.enable_buckets = false;
+
+    VortexIndex index;
+    index.build(pts, params);
+
+    assert(index.query({0.15f, 0.15f}) == 0);
+    assert(index.query({0.85f, 0.15f}) == 1);
+    assert(index.query({0.15f, 0.85f}) == 2);
+    assert(index.query({0.85f, 0.85f}) == 3);
+
+    const auto& stats = index.get_stats();
+    assert(stats.leaf_nodes > 0);
+    assert(stats.graph_build_time_ms == 0.0); // no graph in canonical mode
+
+    std::cout << "[PASS] test_vortex_canonical_algorithm1\n";
+}
+
 int main() {
     std::cout << "Running VORTEX C++ unit tests...\n";
     test_hyperrectangle();
     test_analytical_containment_theorem1();
     test_proximity_graph_rng();
     test_vortex_end_to_end();
+    test_vortex_canonical_algorithm1();
     test_flann_kd_tree();
     std::cout << "All VORTEX C++ unit tests PASSED!\n";
     return 0;

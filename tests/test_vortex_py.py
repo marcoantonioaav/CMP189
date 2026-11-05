@@ -54,6 +54,22 @@ class TestVortexPython(unittest.TestCase):
         preds = tree.predict(test)
         self.assertEqual(len(preds), len(test))
 
+    def test_vortex_canonical_algorithm1(self):
+        tree = vortex.Vortex(
+            epsilon=0.01,
+            tau_factor=0.001,
+            max_depth=16,
+            enable_buckets=False,
+            use_graph=False,
+            domain_min=[0.0, 0.0],
+            domain_max=[1.0, 1.0]
+        )
+        tree.fit(self.pts)
+        preds = tree.predict(self.queries)
+        self.assertEqual(preds, [0, 1, 2, 3])
+        stats = tree.get_stats()
+        self.assertEqual(stats["graph_build_time_ms"], 0.0)
+
     def test_flann_kd_tree(self):
         flann = vortex.FlannKDTree(num_trees=1)
         flann.fit(self.pts)

@@ -144,7 +144,7 @@ def save_json(data, filepath):
         json.dump(data, f, indent=2)
 
 
-def render_pareto_chart(
+def render_chart(
     series_list,
     title,
     x_label,

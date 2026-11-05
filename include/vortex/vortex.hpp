@@ -23,6 +23,9 @@ struct VortexParams {
     bool enable_coalescing = true;    // Extension 2: bottom-up leaf coalescing
     bool enable_oblique = false;      // Extension 5: hybrid oblique bisector cuts
     bool enable_buckets = true;       // Extension 6: RNG-enriched candidate buckets
+    bool use_graph = true;            // Extension 1 Proximity Graph Oracle (true) vs Canonical Algorithm 1 (false)
+    std::vector<float> domain_min;    // Definition 1: explicit domain envelope bounds (e.g. [0, 1]^d)
+    std::vector<float> domain_max;
 };
 
 struct VortexStats {
@@ -58,22 +61,37 @@ public:
         }
 
         // 2. Global bounding envelope Omega (Definition 1)
-        global_box_ = HyperRectangle::compute_bounding_box(points);
+        if (!params_.domain_min.empty() && !params_.domain_max.empty() &&
+            params_.domain_min.size() == dim_ && params_.domain_max.size() == dim_) {
+            global_box_ = HyperRectangle(params_.domain_min, params_.domain_max);
+        } else {
+            global_box_ = HyperRectangle::compute_bounding_box(points);
+        }
         float delta_0 = global_box_.diameter();
         if (params_.tau_min <= 0.0f) {
             params_.tau_min = params_.tau_factor * delta_0;
         }
 
         // 3. Precompute Proximity Graph Oracle via NN-Descent + RNG Pruning (Section 5.1)
-        graph_.build(points, params_.k_pool, params_.max_degree, params_.min_degree, params_.nndescent_iters);
-        stats_.graph_build_time_ms = graph_.build_time_ms;
+        if (params_.use_graph) {
+            graph_.build(points, params_.k_pool, params_.max_degree, params_.min_degree, params_.nndescent_iters);
+            stats_.graph_build_time_ms = graph_.build_time_ms;
+        } else {
+            stats_.graph_build_time_ms = 0.0;
+        }
 
         // 4. Recursive VORTEX Tree Partitioning
         auto tree_start = std::chrono::high_resolution_clock::now();
         std::vector<int> initial_pin(points.size());
         std::iota(initial_pin.begin(), initial_pin.end(), 0);
 
-        root_ = build_node(global_box_, initial_pin, 0, 0);
+        std::vector<int> initial_pcand;
+        if (!params_.use_graph) {
+            initial_pcand.resize(points.size());
+            std::iota(initial_pcand.begin(), initial_pcand.end(), 0);
+        }
+
+        root_ = build_node(global_box_, initial_pin, initial_pcand, 0, 0);
 
         auto tree_end = std::chrono::high_resolution_clock::now();
         stats_.tree_build_time_ms = std::chrono::duration<double, std::milli>(tree_end - tree_start).count();
@@ -170,14 +188,14 @@ private:
         return best_idx;
     }
 
-    std::vector<int> build_candidate_bucket(const HyperRectangle& box, int p_star) const {
+    std::vector<int> build_candidate_bucket(const HyperRectangle& box, int p_star, const std::vector<int>& active_cands) const {
         if (!params_.enable_buckets) {
             return {p_star};
         }
         std::vector<int> bucket = {p_star};
         float d_max_pstar = box.dist_max((*points_)[p_star]);
 
-        for (int nb : graph_.adj[p_star]) {
+        for (int nb : active_cands) {
             if (nb == p_star) continue;
             float d_min_nb = box.dist_min((*points_)[nb]);
             if (d_min_nb <= d_max_pstar) {
@@ -190,6 +208,7 @@ private:
 
     std::unique_ptr<VortexNode> build_node(const HyperRectangle& box,
                                            const std::vector<int>& pin,
+                                           const std::vector<int>& pcand_in,
                                            int inherited_pstar,
                                            size_t depth) {
         auto node = std::make_unique<VortexNode>();
@@ -197,24 +216,48 @@ private:
 
         // 1. Identify representative candidate p*
         int p_star = inherited_pstar;
-        if (!pin.empty()) {
-            float min_dist_c = std::numeric_limits<float>::infinity();
-            for (int idx : pin) {
+        if (!params_.use_graph) {
+            // Canonical Algorithm 1 (Line 136): p* = argmin_{p in P_cand} ||c_R - p||_2
+            float min_d2 = std::numeric_limits<float>::infinity();
+            for (int idx : pcand_in) {
                 float d2 = dist_sq(c_R, (*points_)[idx]);
-                if (d2 < min_dist_c) {
-                    min_dist_c = d2;
+                if (d2 < min_d2) {
+                    min_d2 = d2;
                     p_star = idx;
                 }
             }
         } else {
-            // For empty box (|Pin| == 0), refine p* using the graph oracle (Section 5.1):
-            // greedy local walk on graph to find closest candidate to centroid c_R
-            p_star = find_closest_graph_site(c_R, p_star);
+            // Extension 1 Proximity Graph Oracle
+            if (!pin.empty()) {
+                float min_dist_c = std::numeric_limits<float>::infinity();
+                for (int idx : pin) {
+                    float d2 = dist_sq(c_R, (*points_)[idx]);
+                    if (d2 < min_dist_c) {
+                        min_dist_c = d2;
+                        p_star = idx;
+                    }
+                }
+            } else {
+                p_star = find_closest_graph_site(c_R, p_star);
+            }
         }
         node->representative_idx = p_star;
 
-        // 2. Active competitor list from proximity graph oracle (Section 5.1)
-        const std::vector<int>& pcand = graph_.adj[p_star];
+        // 2. Active candidate filtering
+        std::vector<int> pcand;
+        if (!params_.use_graph) {
+            // Canonical Algorithm 1 (Line 137): P_cand = {p in P_cand | D_min(R, p) <= D_max(R, p*)}
+            float d_max_pstar = box.dist_max((*points_)[p_star]);
+            pcand.reserve(pcand_in.size());
+            for (int idx : pcand_in) {
+                if (box.dist_min((*points_)[idx]) <= d_max_pstar) {
+                    pcand.push_back(idx);
+                }
+            }
+        } else {
+            // Extension 1 (Section 5.1): active competitors from proximity graph oracle N_G(p*)
+            pcand = graph_.adj[p_star];
+        }
 
         // 3. Extension 3: r_max Bounded Voronoi Truncation
         if (params_.r_max > 0.0f) {
@@ -226,7 +269,7 @@ private:
                 node->leaf_type = LeafType::OUT_OF_BOUNDS;
                 node->candidate_bucket = {p_star};
                 for (int nb : pcand) {
-                    node->candidate_bucket.push_back(nb);
+                    if (nb != p_star) node->candidate_bucket.push_back(nb);
                 }
                 stats_.out_of_bounds_leaves++;
                 return node;
@@ -234,7 +277,11 @@ private:
         }
 
         // 4. Exact Voronoi Leaf Check (Proposition 2 & Theorem 1)
-        if (pin.size() <= 1) {
+        // In canonical mode: globally conservative P_cand ensures exactness for |P_in| <= 1.
+        // In graph oracle mode: only cells containing their representative (|P_in| == 1) check exactness against N_G(p*),
+        // preventing empty cells (|P_in| == 0) from falsely claiming exactness against incomplete RNG neighbors.
+        bool can_check_exact = (!params_.use_graph) ? (pin.size() <= 1) : (pin.size() == 1);
+        if (can_check_exact) {
             // Check Proposition 2: if all competitors have Dmin > Dmax(p*), p* strictly owns the box
             float d_max_sq_star = box.dist_sq_max((*points_)[p_star]);
             bool any_competitor_survives = false;
@@ -283,16 +330,9 @@ private:
         // the candidate bucket absorbs all surviving interface competitors directly
         // without combinatorial empty-space orthogonal staircasing (Table 1, Section 7).
         if ((params_.enable_buckets && pin.empty()) || diam_box <= stop_thresh || depth >= params_.max_depth) {
-            auto bucket = build_candidate_bucket(box, p_star);
-            if (bucket.size() <= 1) {
-                node->leaf_type = LeafType::EXACT;
-                node->candidate_bucket = std::move(bucket);
-                stats_.exact_leaves++;
-            } else {
-                node->leaf_type = LeafType::APPROXIMATE;
-                node->candidate_bucket = std::move(bucket);
-                stats_.approx_leaves++;
-            }
+            node->leaf_type = LeafType::APPROXIMATE;
+            node->candidate_bucket = build_candidate_bucket(box, p_star, pcand);
+            stats_.approx_leaves++;
             return node;
         }
 
@@ -389,13 +429,13 @@ private:
                 auto left_leaf = std::make_unique<VortexNode>();
                 left_leaf->leaf_type = LeafType::APPROXIMATE;
                 left_leaf->representative_idx = p_star;
-                left_leaf->candidate_bucket = build_candidate_bucket(box, p_star);
+                left_leaf->candidate_bucket = build_candidate_bucket(box, p_star, pcand);
                 stats_.approx_leaves++;
 
                 auto right_leaf = std::make_unique<VortexNode>();
                 right_leaf->leaf_type = LeafType::APPROXIMATE;
                 right_leaf->representative_idx = p_second;
-                right_leaf->candidate_bucket = build_candidate_bucket(box, p_second);
+                right_leaf->candidate_bucket = build_candidate_bucket(box, p_second, pcand);
                 stats_.approx_leaves++;
 
                 node->left = std::move(left_leaf);
@@ -449,15 +489,18 @@ private:
             }
         }
 
-        node->left = build_node(left_box, pin_left, p_star, depth + 1);
-        node->right = build_node(right_box, pin_right, p_star, depth + 1);
+        node->left = build_node(left_box, pin_left, pcand, p_star, depth + 1);
+        node->right = build_node(right_box, pin_right, pcand, p_star, depth + 1);
 
         // 7. Extension 2: Bottom-Up Leaf Coalescing
         if (params_.enable_coalescing && node->left->is_leaf() && node->right->is_leaf()) {
-            if (node->left->representative_idx == node->right->representative_idx &&
-                node->left->leaf_type != LeafType::EXACT && node->right->leaf_type != LeafType::EXACT) {
+            if (node->left->representative_idx == node->right->representative_idx) {
                 node->representative_idx = node->left->representative_idx;
-                node->leaf_type = LeafType::APPROXIMATE;
+                if (node->left->leaf_type == LeafType::EXACT && node->right->leaf_type == LeafType::EXACT) {
+                    node->leaf_type = LeafType::EXACT;
+                } else {
+                    node->leaf_type = LeafType::APPROXIMATE;
+                }
                 
                 // Merge candidate buckets
                 std::vector<int> merged = node->left->candidate_bucket;

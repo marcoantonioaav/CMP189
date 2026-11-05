@@ -106,17 +106,22 @@ static PyObject* py_vortex_fit(PyObject* self, PyObject* args, PyObject* kwargs)
     int enable_coalescing = 1;
     int enable_oblique = 0;
     int enable_buckets = 1;
+    int use_graph = 1;
+    PyObject* py_domain_min = nullptr;
+    PyObject* py_domain_max = nullptr;
 
     static const char* kwlist[] = {
         "capsule", "points", "epsilon", "tau_factor", "tau_min", "r_max",
         "max_depth", "k_pool", "max_degree", "min_degree", "iters",
-        "enable_coalescing", "enable_oblique", "enable_buckets", nullptr
+        "enable_coalescing", "enable_oblique", "enable_buckets",
+        "use_graph", "domain_min", "domain_max", nullptr
     };
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "OO|ffffiiiiiiii", const_cast<char**>(kwlist),
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "OO|ffffiiiiiiiiiOO", const_cast<char**>(kwlist),
                                      &capsule, &py_points, &epsilon, &tau_factor, &tau_min, &r_max,
                                      &max_depth, &k_pool, &max_degree, &min_degree, &iters,
-                                     &enable_coalescing, &enable_oblique, &enable_buckets)) {
+                                     &enable_coalescing, &enable_oblique, &enable_buckets,
+                                     &use_graph, &py_domain_min, &py_domain_max)) {
         return nullptr;
     }
 
@@ -138,6 +143,14 @@ static PyObject* py_vortex_fit(PyObject* self, PyObject* args, PyObject* kwargs)
     params.enable_coalescing = (enable_coalescing != 0);
     params.enable_oblique = (enable_oblique != 0);
     params.enable_buckets = (enable_buckets != 0);
+    params.use_graph = (use_graph != 0);
+
+    if (py_domain_min && py_domain_min != Py_None) {
+        if (!parse_point(py_domain_min, params.domain_min)) return nullptr;
+    }
+    if (py_domain_max && py_domain_max != Py_None) {
+        if (!parse_point(py_domain_max, params.domain_max)) return nullptr;
+    }
 
     Py_BEGIN_ALLOW_THREADS
     container->index.build(container->points, params);

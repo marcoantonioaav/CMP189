@@ -110,8 +110,8 @@ python3 experiments/ann_experiment.py --dims 8 16 32 64 --n 1000 --q 300
 ```
 
 Visualizations are saved to `results/figures/`:
-- `pareto_qps_vs_recall_d{dim}.png`
-- `pareto_qps_vs_proximity_d{dim}.png`
+- `qps_vs_recall_d{dim}.png`
+- `qps_vs_proximity_d{dim}.png`
 
 Detailed markdown summary is generated at `results/ann_experiment_report.md`.
 

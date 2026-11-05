@@ -21,7 +21,7 @@ from experiments.common import (
     compute_ground_truth,
     evaluate_metrics,
     format_markdown_table,
-    render_pareto_chart,
+    render_chart,
     save_json,
 )
 
@@ -160,13 +160,13 @@ def run_benchmark_for_dimension(dim, n_train, n_queries, distribution="uniform",
             f"QPS={metrics['qps']:9.1f} | Latency={metrics['avg_latency_us']:5.1f} us"
         )
 
-    # 6. Generate Pareto Trade-Off Charts
+    # 6. Generate Trade-Off Charts
     figures_dir = Path("results/figures")
     figures_dir.mkdir(parents=True, exist_ok=True)
 
     series_recall = [
         {
-            "name": "VORTEX (Decision Tree)",
+            "name": "VORTEX",
             "points": [(r["qps"], r["recall_at_1"], f"eps={r['params']['epsilon']}") for r in vortex_results],
             "color": (0.85, 0.20, 0.15),
             "marker": "circle",
@@ -181,10 +181,10 @@ def run_benchmark_for_dimension(dim, n_train, n_queries, distribution="uniform",
         },
     ]
 
-    chart_recall_path = figures_dir / f"pareto_qps_vs_recall_d{dim}.png"
-    render_pareto_chart(
+    chart_recall_path = figures_dir / f"qps_vs_recall_d{dim}.png"
+    render_chart(
         series_list=series_recall,
-        title=f"Pareto Trade-off: QPS vs Recall@1 (d={dim}, N={n_train})",
+        title=f"QPS vs Recall@1 (d={dim}, N={n_train})",
         x_label="Queries Per Second (QPS) [Higher is Better]",
         y_label="Recall@1 [Higher is Better]",
         output_path=str(chart_recall_path),
@@ -194,7 +194,7 @@ def run_benchmark_for_dimension(dim, n_train, n_queries, distribution="uniform",
 
     series_prox = [
         {
-            "name": "VORTEX (Decision Tree)",
+            "name": "VORTEX",
             "points": [(r["qps"], r["avg_proximity"], f"eps={r['params']['epsilon']}") for r in vortex_results],
             "color": (0.85, 0.20, 0.15),
             "marker": "circle",
@@ -209,10 +209,10 @@ def run_benchmark_for_dimension(dim, n_train, n_queries, distribution="uniform",
         },
     ]
 
-    chart_prox_path = figures_dir / f"pareto_qps_vs_proximity_d{dim}.png"
-    render_pareto_chart(
+    chart_prox_path = figures_dir / f"qps_vs_proximity_d{dim}.png"
+    render_chart(
         series_list=series_prox,
-        title=f"Pareto Trade-off: QPS vs Proximity Score (d={dim}, N={n_train})",
+        title=f"QPS vs Proximity Score (d={dim}, N={n_train})",
         x_label="Queries Per Second (QPS) [Higher is Better]",
         y_label="Relative Proximity Score [Higher is Better]",
         output_path=str(chart_prox_path),
@@ -256,8 +256,8 @@ def generate_experiment_markdown_report(all_dim_data, output_path="results/ann_e
         lines.append(f"## Dimension d={dim} (N={n_train})")
         lines.append("")
         lines.append(f"### Visualizations")
-        lines.append(f"- **QPS vs Recall@1**: `results/figures/pareto_qps_vs_recall_d{dim}.png`")
-        lines.append(f"- **QPS vs Proximity**: `results/figures/pareto_qps_vs_proximity_d{dim}.png`")
+        lines.append(f"- **QPS vs Recall@1**: `results/figures/qps_vs_recall_d{dim}.png`")
+        lines.append(f"- **QPS vs Proximity**: `results/figures/qps_vs_proximity_d{dim}.png`")
         lines.append("")
 
         headers = ["Algorithm", "Configuration", "Recall@1", "Proximity", "Avg Rel Error", "QPS", "Latency (us)"]

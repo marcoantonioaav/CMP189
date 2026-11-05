@@ -106,7 +106,7 @@ def run_voronoi_experiment(output_path="results/figures/voronoi_comparison_2d.pn
     configurations = [
         {
             "name": "VORTEX Coarse",
-            "subtitle": "depth=4, eps=0.30, single-rep",
+            "subtitle": "depth=4, eps=0.30",
             "depth": 4,
             "epsilon": 0.30,
             "tau_factor": 0.05,
@@ -114,7 +114,7 @@ def run_voronoi_experiment(output_path="results/figures/voronoi_comparison_2d.pn
         },
         {
             "name": "VORTEX Medium",
-            "subtitle": "depth=8, eps=0.10, single-rep",
+            "subtitle": "depth=8, eps=0.10",
             "depth": 8,
             "epsilon": 0.10,
             "tau_factor": 0.01,
@@ -122,19 +122,19 @@ def run_voronoi_experiment(output_path="results/figures/voronoi_comparison_2d.pn
         },
         {
             "name": "VORTEX Fine",
-            "subtitle": "depth=12, eps=0.03, buckets",
+            "subtitle": "depth=12, eps=0.03",
             "depth": 12,
             "epsilon": 0.03,
             "tau_factor": 0.005,
-            "enable_buckets": True,
+            "enable_buckets": False,
         },
         {
             "name": "VORTEX High-Quality",
-            "subtitle": "depth=16, eps=0.005, buckets",
+            "subtitle": "depth=16, eps=0.005",
             "depth": 16,
             "epsilon": 0.005,
             "tau_factor": 0.001,
-            "enable_buckets": True,
+            "enable_buckets": False,
         },
     ]
 
@@ -155,12 +155,12 @@ def run_voronoi_experiment(output_path="results/figures/voronoi_comparison_2d.pn
             max_depth=cfg["depth"],
             epsilon=cfg["epsilon"],
             tau_factor=cfg["tau_factor"],
-            k_pool=20,
-            max_degree=10,
-            min_degree=4,
             enable_coalescing=True,
             enable_oblique=False,
             enable_buckets=cfg["enable_buckets"],
+            use_graph=False,
+            domain_min=[0.0, 0.0],
+            domain_max=[1.0, 1.0],
         )
         t_b0 = time.perf_counter()
         vortex.fit(seed_points)
@@ -189,8 +189,8 @@ def run_voronoi_experiment(output_path="results/figures/voronoi_comparison_2d.pn
     panel_h = 320
     pad_x = 30
     pad_y = 40
-    top_bar = 90
-    bottom_bar = 60
+    top_bar = 135
+    bottom_bar = 70
 
     total_w = pad_x * (n_panels + 1) + panel_w * n_panels
     total_h = top_bar + panel_h + bottom_bar
@@ -216,7 +216,7 @@ def run_voronoi_experiment(output_path="results/figures/voronoi_comparison_2d.pn
     ctx.set_source_rgb(0.4, 0.45, 0.55)
     subhead = f"Dataset: 2D Uniform Toy Points (N={n_points}) | Dense Evaluation Domain: {grid_res}x{grid_res} Grid"
     ext_sub = ctx.text_extents(subhead)
-    ctx.move_to((total_w - ext_sub.width) / 2, 65)
+    ctx.move_to((total_w - ext_sub.width) / 2, 68)
     ctx.show_text(subhead)
 
     # Render each panel
@@ -267,7 +267,7 @@ def run_voronoi_experiment(output_path="results/figures/voronoi_comparison_2d.pn
         ctx.set_font_size(15)
         ctx.set_source_rgb(0.15, 0.2, 0.3)
         ext_t = ctx.text_extents(res["title"])
-        ctx.move_to(px + (panel_w - ext_t.width) / 2, py - 18)
+        ctx.move_to(px + (panel_w - ext_t.width) / 2, py - 26)
         ctx.show_text(res["title"])
 
         # Panel Subtitle
@@ -275,7 +275,7 @@ def run_voronoi_experiment(output_path="results/figures/voronoi_comparison_2d.pn
         ctx.set_font_size(11)
         ctx.set_source_rgb(0.45, 0.5, 0.6)
         ext_st = ctx.text_extents(res["subtitle"])
-        ctx.move_to(px + (panel_w - ext_st.width) / 2, py - 5)
+        ctx.move_to(px + (panel_w - ext_st.width) / 2, py - 9)
         ctx.show_text(res["subtitle"])
 
         # Bottom Metric Tag
@@ -295,7 +295,7 @@ def run_voronoi_experiment(output_path="results/figures/voronoi_comparison_2d.pn
                 ctx.set_source_rgb(0.8, 0.4, 0.1)
 
         ext_tag = ctx.text_extents(tag_text)
-        ctx.move_to(px + (panel_w - ext_tag.width) / 2, py + panel_h + 24)
+        ctx.move_to(px + (panel_w - ext_tag.width) / 2, py + panel_h + 26)
         ctx.show_text(tag_text)
 
         # Bottom secondary stats
@@ -305,7 +305,7 @@ def run_voronoi_experiment(output_path="results/figures/voronoi_comparison_2d.pn
             ctx.set_source_rgb(0.5, 0.55, 0.6)
             stats_lbl = f"Leaves: {res['exact_leaves']} exact, {res['approx_leaves']} approx"
             ext_sl = ctx.text_extents(stats_lbl)
-            ctx.move_to(px + (panel_w - ext_sl.width) / 2, py + panel_h + 42)
+            ctx.move_to(px + (panel_w - ext_sl.width) / 2, py + panel_h + 46)
             ctx.show_text(stats_lbl)
 
     surface.write_to_png(output_path)
