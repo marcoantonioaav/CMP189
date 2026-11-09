@@ -22,10 +22,6 @@ class Vortex:
     ----------
     epsilon : float, default=0.1
         Multiplicative approximation tolerance factor (Theorem 2).
-    tau_factor : float, default=0.01
-        Additive error tolerance factor relative to domain diameter Delta_0 (Theorem 2).
-    tau_min : float, default=0.0
-        Absolute additive floor. If <= 0, tau_min = tau_factor * Delta_0.
     r_max : float, default=0.0
         Maximum relevance radius (Extension 3). 0.0 disables r_max truncation.
     max_depth : int, default=64
@@ -40,22 +36,14 @@ class Vortex:
         NN-Descent iterations.
     enable_coalescing : bool, default=True
         Bottom-up post-order leaf coalescing of isomorphic subtrees (Extension 2).
-    enable_oblique : bool, default=False
-        Hybrid oblique boundary bisector cuts (Extension 5).
     enable_buckets : bool, default=True
         RNG-enriched multi-representative candidate buckets at approximate leaves (Extension 6).
-    use_graph : bool, default=True
-        Whether to use the Proximity Graph Oracle (Extension 1) or Baseline Canonical Algorithm 1.
-    domain_min : list of float, optional
-        Predefined compact domain lower bounds Omega (Definition 1).
-    domain_max : list of float, optional
-        Predefined compact domain upper bounds Omega (Definition 1).
+    enable_variance_split : bool, default=True
+        Subspace coordinate variance split selection to maximize information gain (Extension 4).
     """
 
     def __init__(self,
                  epsilon=0.1,
-                 tau_factor=0.01,
-                 tau_min=0.0,
                  r_max=0.0,
                  max_depth=64,
                  k_pool=64,
@@ -63,14 +51,9 @@ class Vortex:
                  min_degree=0,
                  iters=6,
                  enable_coalescing=True,
-                 enable_oblique=False,
                  enable_buckets=True,
-                 use_graph=True,
-                 domain_min=None,
-                 domain_max=None):
+                 enable_variance_split=True):
         self.epsilon = float(epsilon)
-        self.tau_factor = float(tau_factor)
-        self.tau_min = float(tau_min)
         self.r_max = float(r_max)
         self.max_depth = int(max_depth)
         self.k_pool = int(k_pool)
@@ -78,11 +61,8 @@ class Vortex:
         self.min_degree = int(min_degree)
         self.iters = int(iters)
         self.enable_coalescing = bool(enable_coalescing)
-        self.enable_oblique = bool(enable_oblique)
         self.enable_buckets = bool(enable_buckets)
-        self.use_graph = bool(use_graph)
-        self.domain_min = domain_min
-        self.domain_max = domain_max
+        self.enable_variance_split = bool(enable_variance_split)
 
         self._handle = _vortex.vortex_create()
         self.stats = {}
@@ -98,15 +78,12 @@ class Vortex:
         """
         self.stats = _vortex.vortex_fit(
             self._handle, X,
-            self.epsilon, self.tau_factor, self.tau_min, self.r_max,
+            self.epsilon, self.r_max,
             self.max_depth, self.k_pool, self.max_degree, self.min_degree,
             self.iters,
             int(self.enable_coalescing),
-            int(self.enable_oblique),
             int(self.enable_buckets),
-            int(self.use_graph),
-            self.domain_min,
-            self.domain_max
+            int(self.enable_variance_split)
         )
         return self
 

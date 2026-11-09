@@ -87,13 +87,13 @@ void test_vortex_end_to_end() {
 
     VortexParams params;
     params.epsilon = 0.01f;
-    params.tau_factor = 0.001f;
     params.max_depth = 16;
     params.k_pool = 3;
     params.max_degree = 3;
     params.min_degree = 3; // complete graph for 4 points
     params.enable_coalescing = true;
     params.enable_buckets = true;
+    params.enable_variance_split = true;
 
     VortexIndex index;
     index.build(pts, params);
@@ -129,36 +129,39 @@ void test_flann_kd_tree() {
     std::cout << "[PASS] test_flann_kd_tree\n";
 }
 
-void test_vortex_canonical_algorithm1() {
+void test_vortex_variance_split() {
+    // Points stretched along dimension 0, clustered along dimension 1
     Dataset pts = {
-        {0.1f, 0.1f},
-        {0.9f, 0.1f},
-        {0.1f, 0.9f},
-        {0.9f, 0.9f}
+        {0.1f, 0.5f},
+        {0.3f, 0.51f},
+        {0.7f, 0.49f},
+        {0.9f, 0.5f}
     };
 
-    VortexParams params;
-    params.use_graph = false; // Baseline Canonical Algorithm 1
-    params.domain_min = {0.0f, 0.0f};
-    params.domain_max = {1.0f, 1.0f};
-    params.epsilon = 0.01f;
-    params.tau_factor = 0.001f;
-    params.max_depth = 16;
-    params.enable_buckets = false;
+    // 1. With variance split enabled (Extension 4)
+    VortexParams params_var;
+    params_var.epsilon = 0.01f;
+    params_var.max_depth = 8;
+    params_var.k_pool = 3;
+    params_var.max_degree = 3;
+    params_var.min_degree = 3;
+    params_var.enable_variance_split = true;
 
-    VortexIndex index;
-    index.build(pts, params);
+    VortexIndex index_var;
+    index_var.build(pts, params_var);
+    assert(index_var.query({0.12f, 0.5f}) == 0);
+    assert(index_var.query({0.88f, 0.5f}) == 3);
 
-    assert(index.query({0.15f, 0.15f}) == 0);
-    assert(index.query({0.85f, 0.15f}) == 1);
-    assert(index.query({0.15f, 0.85f}) == 2);
-    assert(index.query({0.85f, 0.85f}) == 3);
+    // 2. With variance split disabled
+    VortexParams params_no_var = params_var;
+    params_no_var.enable_variance_split = false;
 
-    const auto& stats = index.get_stats();
-    assert(stats.leaf_nodes > 0);
-    assert(stats.graph_build_time_ms == 0.0); // no graph in canonical mode
+    VortexIndex index_no_var;
+    index_no_var.build(pts, params_no_var);
+    assert(index_no_var.query({0.12f, 0.5f}) == 0);
+    assert(index_no_var.query({0.88f, 0.5f}) == 3);
 
-    std::cout << "[PASS] test_vortex_canonical_algorithm1\n";
+    std::cout << "[PASS] test_vortex_variance_split\n";
 }
 
 int main() {
@@ -167,7 +170,7 @@ int main() {
     test_analytical_containment_theorem1();
     test_proximity_graph_rng();
     test_vortex_end_to_end();
-    test_vortex_canonical_algorithm1();
+    test_vortex_variance_split();
     test_flann_kd_tree();
     std::cout << "All VORTEX C++ unit tests PASSED!\n";
     return 0;

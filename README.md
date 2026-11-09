@@ -26,8 +26,8 @@ Formal algorithmic definitions and theoretical proofs are documented in [`docs/v
 6. **Bounded Voronoi Truncation via $r_{\max}$ (Extension 3)**:
    Prunes distant empty space outside the metric support $\operatorname{supp}(\mathcal{P})$, eliminating empty-space node inflation.
 
-7. **Hybrid Oblique Bisector Cuts (Extension 5)**:
-   Resolves the interface between two competing sites with a single oblique cut, eliminating orthogonal boundary staircasing.
+7. **Subspace Sample Variance Split Selection (Extension 4)**:
+   Computes coordinate sample variance to direct spatial partitions along principal directions of dispersion, maximizing information gain and ignoring uninformative dimensions.
 
 8. **RNG Candidate Buckets at Boundary Leaves (Extension 6)**:
    Absorbs complex boundary interfaces into compact multi-representative candidate buckets $\mathcal{C}(u)$ of size $\le M+1$, refined via local SIMD vector scans.

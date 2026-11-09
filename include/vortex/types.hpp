@@ -144,14 +144,9 @@ struct VortexNode {
     std::unique_ptr<VortexNode> left;
     std::unique_ptr<VortexNode> right;
     
-    // Orthogonal split
+    // Orthogonal split parameters
     float split_val = 0.0f;
     uint16_t split_axis = 0;
-    
-    // Extension 5: Oblique bisector split
-    bool is_oblique = false;
-    Point oblique_normal;
-    float oblique_offset = 0.0f;
 
     // Representative and multi-representative candidate bucket (Extension 6)
     int representative_idx = -1;

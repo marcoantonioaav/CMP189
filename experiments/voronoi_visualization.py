@@ -109,7 +109,6 @@ def run_voronoi_experiment(output_path="results/figures/voronoi_comparison_2d.pn
             "subtitle": "depth=4, eps=0.30",
             "depth": 4,
             "epsilon": 0.30,
-            "tau_factor": 0.05,
             "enable_buckets": False,
         },
         {
@@ -117,7 +116,6 @@ def run_voronoi_experiment(output_path="results/figures/voronoi_comparison_2d.pn
             "subtitle": "depth=8, eps=0.10",
             "depth": 8,
             "epsilon": 0.10,
-            "tau_factor": 0.01,
             "enable_buckets": False,
         },
         {
@@ -125,7 +123,6 @@ def run_voronoi_experiment(output_path="results/figures/voronoi_comparison_2d.pn
             "subtitle": "depth=12, eps=0.03",
             "depth": 12,
             "epsilon": 0.03,
-            "tau_factor": 0.005,
             "enable_buckets": False,
         },
         {
@@ -133,7 +130,6 @@ def run_voronoi_experiment(output_path="results/figures/voronoi_comparison_2d.pn
             "subtitle": "depth=16, eps=0.005",
             "depth": 16,
             "epsilon": 0.005,
-            "tau_factor": 0.001,
             "enable_buckets": False,
         },
     ]
@@ -154,13 +150,12 @@ def run_voronoi_experiment(output_path="results/figures/voronoi_comparison_2d.pn
         vortex = Vortex(
             max_depth=cfg["depth"],
             epsilon=cfg["epsilon"],
-            tau_factor=cfg["tau_factor"],
+            k_pool=20,
+            max_degree=10,
+            min_degree=4,
             enable_coalescing=True,
-            enable_oblique=False,
             enable_buckets=cfg["enable_buckets"],
-            use_graph=False,
-            domain_min=[0.0, 0.0],
-            domain_max=[1.0, 1.0],
+            enable_variance_split=True,
         )
         t_b0 = time.perf_counter()
         vortex.fit(seed_points)

@@ -56,19 +56,19 @@ def run_benchmark_for_dimension(dim, n_train, n_queries, distribution="uniform",
     # 3. Parameter configurations for sweeps
     if quick:
         vortex_configs = [
-            {"depth": 12, "epsilon": 0.20, "tau_factor": 0.01, "k_pool": 32, "max_degree": 16},
-            {"depth": 24, "epsilon": 0.05, "tau_factor": 0.005, "k_pool": 32, "max_degree": 24},
-            {"depth": 36, "epsilon": 0.005, "tau_factor": 0.001, "k_pool": 48, "max_degree": 32},
+            {"depth": 12, "epsilon": 0.20, "k_pool": 32, "max_degree": 16},
+            {"depth": 24, "epsilon": 0.05, "k_pool": 32, "max_degree": 24},
+            {"depth": 36, "epsilon": 0.005, "k_pool": 48, "max_degree": 32},
         ]
         flann_checks = [1, 8, 32, 128]
     else:
         vortex_configs = [
-            {"depth": 8,  "epsilon": 0.35, "tau_factor": 0.02,  "k_pool": 32, "max_degree": 16},
-            {"depth": 14, "epsilon": 0.15, "tau_factor": 0.01,  "k_pool": 48, "max_degree": 20},
-            {"depth": 22, "epsilon": 0.08, "tau_factor": 0.005, "k_pool": 64, "max_degree": 24},
-            {"depth": 30, "epsilon": 0.03, "tau_factor": 0.002, "k_pool": 64, "max_degree": 28},
-            {"depth": 40, "epsilon": 0.01, "tau_factor": 0.001, "k_pool": 64, "max_degree": 32},
-            {"depth": 50, "epsilon": 0.001, "tau_factor": 0.0005, "k_pool": 64, "max_degree": 32},
+            {"depth": 8,  "epsilon": 0.35, "k_pool": 32, "max_degree": 16},
+            {"depth": 14, "epsilon": 0.15, "k_pool": 48, "max_degree": 20},
+            {"depth": 22, "epsilon": 0.08, "k_pool": 64, "max_degree": 24},
+            {"depth": 30, "epsilon": 0.03, "k_pool": 64, "max_degree": 28},
+            {"depth": 40, "epsilon": 0.01, "k_pool": 64, "max_degree": 32},
+            {"depth": 50, "epsilon": 0.001, "k_pool": 64, "max_degree": 32},
         ]
         flann_checks = [1, 2, 4, 8, 16, 32, 64, 128, 256]
 
@@ -81,12 +81,11 @@ def run_benchmark_for_dimension(dim, n_train, n_queries, distribution="uniform",
         vortex = Vortex(
             max_depth=cfg["depth"],
             epsilon=cfg["epsilon"],
-            tau_factor=cfg["tau_factor"],
             k_pool=cfg["k_pool"],
             max_degree=cfg["max_degree"],
             enable_coalescing=True,
-            enable_oblique=True,
             enable_buckets=True,
+            enable_variance_split=True,
         )
         t_build0 = time.perf_counter()
         vortex.fit(train_data)

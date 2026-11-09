@@ -30,7 +30,7 @@ class TestVortexPython(unittest.TestCase):
         ]
 
     def test_vortex_basic_fit_and_query(self):
-        tree = vortex.Vortex(epsilon=0.01, tau_factor=0.001, max_depth=16, k_pool=3, max_degree=3, min_degree=3)
+        tree = vortex.Vortex(epsilon=0.01, max_depth=16, k_pool=3, max_degree=3, min_degree=3)
         tree.fit(self.pts)
         stats = tree.get_stats()
 
@@ -49,26 +49,29 @@ class TestVortexPython(unittest.TestCase):
         train = generate_uniform_data(100, 4, seed=42)
         test = generate_uniform_data(20, 4, seed=123)
 
-        tree = vortex.Vortex(epsilon=0.05, tau_factor=0.01, max_depth=32, k_pool=32, max_degree=16)
+        tree = vortex.Vortex(epsilon=0.05, max_depth=32, k_pool=32, max_degree=16)
         tree.fit(train)
         preds = tree.predict(test)
         self.assertEqual(len(preds), len(test))
 
-    def test_vortex_canonical_algorithm1(self):
-        tree = vortex.Vortex(
-            epsilon=0.01,
-            tau_factor=0.001,
-            max_depth=16,
-            enable_buckets=False,
-            use_graph=False,
-            domain_min=[0.0, 0.0],
-            domain_max=[1.0, 1.0]
-        )
-        tree.fit(self.pts)
-        preds = tree.predict(self.queries)
-        self.assertEqual(preds, [0, 1, 2, 3])
-        stats = tree.get_stats()
-        self.assertEqual(stats["graph_build_time_ms"], 0.0)
+    def test_vortex_variance_split(self):
+        stretched = [
+            [0.1, 0.5],
+            [0.3, 0.51],
+            [0.7, 0.49],
+            [0.9, 0.5]
+        ]
+        # Test with variance split enabled (Extension 4)
+        tree_var = vortex.Vortex(epsilon=0.01, max_depth=8, k_pool=3, max_degree=3, min_degree=3, enable_variance_split=True)
+        tree_var.fit(stretched)
+        self.assertEqual(tree_var.query([0.12, 0.5]), 0)
+        self.assertEqual(tree_var.query([0.88, 0.5]), 3)
+
+        # Test with variance split disabled
+        tree_no_var = vortex.Vortex(epsilon=0.01, max_depth=8, k_pool=3, max_degree=3, min_degree=3, enable_variance_split=False)
+        tree_no_var.fit(stretched)
+        self.assertEqual(tree_no_var.query([0.12, 0.5]), 0)
+        self.assertEqual(tree_no_var.query([0.88, 0.5]), 3)
 
     def test_flann_kd_tree(self):
         flann = vortex.FlannKDTree(num_trees=1)

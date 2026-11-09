@@ -1,6 +1,10 @@
 build/
-docs/
 results/
 __pycache__/
 *.o
 *.so
+docs/*.aux
+docs/*.log
+docs/*.out
+docs/*.synctex.gz
+

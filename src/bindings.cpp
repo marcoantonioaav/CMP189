@@ -95,8 +95,6 @@ static PyObject* py_vortex_fit(PyObject* self, PyObject* args, PyObject* kwargs)
     PyObject* capsule = nullptr;
     PyObject* py_points = nullptr;
     float epsilon = 0.1f;
-    float tau_factor = 0.01f;
-    float tau_min = 0.0f;
     float r_max = 0.0f;
     int max_depth = 64;
     int k_pool = 64;
@@ -104,24 +102,19 @@ static PyObject* py_vortex_fit(PyObject* self, PyObject* args, PyObject* kwargs)
     int min_degree = 0;
     int iters = 6;
     int enable_coalescing = 1;
-    int enable_oblique = 0;
     int enable_buckets = 1;
-    int use_graph = 1;
-    PyObject* py_domain_min = nullptr;
-    PyObject* py_domain_max = nullptr;
+    int enable_variance_split = 1;
 
     static const char* kwlist[] = {
-        "capsule", "points", "epsilon", "tau_factor", "tau_min", "r_max",
+        "capsule", "points", "epsilon", "r_max",
         "max_depth", "k_pool", "max_degree", "min_degree", "iters",
-        "enable_coalescing", "enable_oblique", "enable_buckets",
-        "use_graph", "domain_min", "domain_max", nullptr
+        "enable_coalescing", "enable_buckets", "enable_variance_split", nullptr
     };
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "OO|ffffiiiiiiiiiOO", const_cast<char**>(kwlist),
-                                     &capsule, &py_points, &epsilon, &tau_factor, &tau_min, &r_max,
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "OO|ffiiiiiiii", const_cast<char**>(kwlist),
+                                     &capsule, &py_points, &epsilon, &r_max,
                                      &max_depth, &k_pool, &max_degree, &min_degree, &iters,
-                                     &enable_coalescing, &enable_oblique, &enable_buckets,
-                                     &use_graph, &py_domain_min, &py_domain_max)) {
+                                     &enable_coalescing, &enable_buckets, &enable_variance_split)) {
         return nullptr;
     }
 
@@ -132,8 +125,6 @@ static PyObject* py_vortex_fit(PyObject* self, PyObject* args, PyObject* kwargs)
 
     VortexParams params;
     params.epsilon = epsilon;
-    params.tau_factor = tau_factor;
-    params.tau_min = tau_min;
     params.r_max = r_max;
     params.max_depth = static_cast<size_t>(max_depth);
     params.k_pool = static_cast<size_t>(k_pool);
@@ -141,23 +132,15 @@ static PyObject* py_vortex_fit(PyObject* self, PyObject* args, PyObject* kwargs)
     params.min_degree = static_cast<size_t>(min_degree);
     params.nndescent_iters = static_cast<size_t>(iters);
     params.enable_coalescing = (enable_coalescing != 0);
-    params.enable_oblique = (enable_oblique != 0);
     params.enable_buckets = (enable_buckets != 0);
-    params.use_graph = (use_graph != 0);
-
-    if (py_domain_min && py_domain_min != Py_None) {
-        if (!parse_point(py_domain_min, params.domain_min)) return nullptr;
-    }
-    if (py_domain_max && py_domain_max != Py_None) {
-        if (!parse_point(py_domain_max, params.domain_max)) return nullptr;
-    }
+    params.enable_variance_split = (enable_variance_split != 0);
 
     Py_BEGIN_ALLOW_THREADS
     container->index.build(container->points, params);
     Py_END_ALLOW_THREADS
 
     const auto& s = container->index.get_stats();
-    return Py_BuildValue("{s:d,s:d,s:d,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:d}",
+    return Py_BuildValue("{s:d,s:d,s:d,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:d}",
                          "graph_build_time_ms", s.graph_build_time_ms,
                          "tree_build_time_ms", s.tree_build_time_ms,
                          "total_build_time_ms", s.total_build_time_ms,
@@ -166,7 +149,6 @@ static PyObject* py_vortex_fit(PyObject* self, PyObject* args, PyObject* kwargs)
                          "exact_leaves", static_cast<unsigned long long>(s.exact_leaves),
                          "approx_leaves", static_cast<unsigned long long>(s.approx_leaves),
                          "out_of_bounds_leaves", static_cast<unsigned long long>(s.out_of_bounds_leaves),
-                         "oblique_nodes", static_cast<unsigned long long>(s.oblique_nodes),
                          "coalesced_leaves", static_cast<unsigned long long>(s.coalesced_leaves),
                          "max_depth", static_cast<unsigned long long>(s.max_depth),
                          "avg_leaf_depth", s.avg_leaf_depth);
