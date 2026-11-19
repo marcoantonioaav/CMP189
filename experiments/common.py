@@ -101,18 +101,24 @@ def evaluate_metrics(train_points, query_points, predictions, gt_indices, gt_dis
 def compute_pareto_frontier(points, maximize_x=True, maximize_y=True):
     """
     Given a list of (x, y, extra_data), returns non-dominated points sorted by x.
+    A point is Pareto-optimal if no other point has both greater-or-equal x and y
+    (with at least one strict inequality).
     """
     if not points:
         return []
 
-    # Sort primarily by X (descending if maximize_x, ascending otherwise)
-    sorted_pts = sorted(points, key=lambda p: (p[0] if maximize_x else -p[0], p[1] if maximize_y else -p[1]), reverse=True)
+    # Sort primarily by X (descending if maximize_x, ascending otherwise), secondary by Y
+    sorted_pts = sorted(
+        points,
+        key=lambda p: (p[0] if maximize_x else -p[0], p[1] if maximize_y else -p[1]),
+        reverse=True
+    )
     frontier = []
     best_y = -float("inf") if maximize_y else float("inf")
 
     for pt in sorted_pts:
         x, y = pt[0], pt[1]
-        is_better = (y >= best_y) if maximize_y else (y <= best_y)
+        is_better = (y > best_y) if maximize_y else (y < best_y)
         if is_better:
             frontier.append(pt)
             best_y = y
@@ -137,11 +143,24 @@ def format_markdown_table(headers, rows):
     return "\n".join([header_line, separator_line] + data_lines)
 
 
+class NumpyEncoder(json.JSONEncoder):
+    """JSON encoder that converts numpy types to standard python types."""
+    def default(self, obj):
+        import numpy as np
+        if isinstance(obj, (np.floating, float)):
+            return float(obj)
+        elif isinstance(obj, (np.integer, int)):
+            return int(obj)
+        elif isinstance(obj, np.ndarray):
+            return obj.tolist()
+        return super().default(obj)
+
+
 def save_json(data, filepath):
     """Saves dictionary to formatted JSON."""
     Path(filepath).parent.mkdir(parents=True, exist_ok=True)
     with open(filepath, "w") as f:
-        json.dump(data, f, indent=2)
+        json.dump(data, f, indent=2, cls=NumpyEncoder)
 
 
 def render_chart(
@@ -154,7 +173,8 @@ def render_chart(
     height=600,
     log_x=False,
     x_limits=None,
-    y_limits=None
+    y_limits=None,
+    legend_loc="auto"
 ):
     """
     Renders a high-resolution 2D Pareto trade-off curve using PyCairo.
@@ -229,7 +249,7 @@ def render_chart(
     ctx.rectangle(margin_left, margin_top, plot_w, plot_h)
     ctx.fill()
 
-    # Coordinate transform helpers
+    # Coordinate transform helpers (unclamped so Cairo clipping cleanly handles boundaries)
     def transform_x(val):
         if log_x:
             lv = math.log10(max(1e-6, val))
@@ -238,19 +258,23 @@ def render_chart(
             ratio = (lv - lmin) / (lmax - lmin + 1e-9)
         else:
             ratio = (val - min_x) / (max_x - min_x + 1e-9)
-        return margin_left + max(0.0, min(1.0, ratio)) * plot_w
+        return margin_left + ratio * plot_w
 
     def transform_y(val):
         ratio = (val - min_y) / (max_y - min_y + 1e-9)
-        return margin_top + plot_h - max(0.0, min(1.0, ratio)) * plot_h
+        return margin_top + plot_h - ratio * plot_h
 
     # Gridlines and Ticks
     ctx.set_line_width(1.0)
     ctx.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
     ctx.set_font_size(12)
 
-    # Y gridlines (6 divisions)
-    n_y_ticks = 6
+    # Y gridlines (clean integer % intervals)
+    if max_y <= 1.05 and min_y >= 0.0:
+        n_y_ticks = 5
+    else:
+        n_y_ticks = 6
+
     for i in range(n_y_ticks + 1):
         y_val = min_y + i * (max_y - min_y) / n_y_ticks
         py = transform_y(y_val)
@@ -267,20 +291,37 @@ def render_chart(
         ctx.show_text(lbl)
 
     # X gridlines
+    superscripts = {"0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹", "-": "⁻"}
     if log_x:
         start_exp = int(math.floor(math.log10(min_x)))
         end_exp = int(math.ceil(math.log10(max_x)))
+
+        # Sub-decade gridlines
+        ctx.set_line_width(0.6)
+        for exp in range(start_exp, end_exp):
+            for sub in [2, 3, 4, 5, 6, 7, 8, 9]:
+                x_val = sub * (10 ** exp)
+                if min_x <= x_val <= max_x:
+                    px = transform_x(x_val)
+                    ctx.set_source_rgba(0.92, 0.94, 0.96, 0.6)
+                    ctx.move_to(px, margin_top)
+                    ctx.line_to(px, margin_top + plot_h)
+                    ctx.stroke()
+
+        # Major decade gridlines
+        ctx.set_line_width(1.0)
         for exp in range(start_exp, end_exp + 1):
             x_val = 10 ** exp
-            if min_x <= x_val <= max_x:
+            if min_x * 0.99 <= x_val <= max_x * 1.01:
                 px = transform_x(x_val)
-                ctx.set_source_rgba(0.88, 0.90, 0.93, 0.8)
+                ctx.set_source_rgba(0.88, 0.90, 0.93, 0.85)
                 ctx.move_to(px, margin_top)
                 ctx.line_to(px, margin_top + plot_h)
                 ctx.stroke()
 
                 ctx.set_source_rgb(0.3, 0.35, 0.4)
-                lbl = f"10^{exp}" if exp >= 4 or exp <= -2 else f"{x_val:g}"
+                sup = "".join(superscripts.get(c, c) for c in str(exp))
+                lbl = f"10{sup}"
                 extents = ctx.text_extents(lbl)
                 ctx.move_to(px - extents.width / 2, margin_top + plot_h + 20)
                 ctx.show_text(lbl)
@@ -300,11 +341,10 @@ def render_chart(
             ctx.move_to(px - extents.width / 2, margin_top + plot_h + 20)
             ctx.show_text(lbl)
 
-    # Plot border
-    ctx.set_source_rgb(0.65, 0.70, 0.75)
-    ctx.set_line_width(1.5)
+    # Clip series lines and markers to the plot bounding box
+    ctx.save()
     ctx.rectangle(margin_left, margin_top, plot_w, plot_h)
-    ctx.stroke()
+    ctx.clip()
 
     # Draw Series Curves and Markers
     for s in series_list:
@@ -330,9 +370,12 @@ def render_chart(
                     else:
                         ctx.line_to(px, py)
                 ctx.stroke()
+            display_pts = frontier
+        else:
+            display_pts = pts
 
-        # Draw all individual data points
-        for p in pts:
+        # Draw individual data points (only Pareto-optimal points when pareto curve is drawn)
+        for p in display_pts:
             px = transform_x(p[0])
             py = transform_y(p[1])
             ctx.set_source_rgba(color[0], color[1], color[2], 0.9)
@@ -360,6 +403,24 @@ def render_chart(
                 ctx.set_source_rgb(1.0, 1.0, 1.0)
                 ctx.set_line_width(1.5)
                 ctx.stroke()
+            elif marker == "triangle":
+                sz = 7.0
+                ctx.move_to(px, py - sz)
+                ctx.line_to(px + sz, py + sz * 0.8)
+                ctx.line_to(px - sz, py + sz * 0.8)
+                ctx.close_path()
+                ctx.fill_preserve()
+                ctx.set_source_rgb(1.0, 1.0, 1.0)
+                ctx.set_line_width(1.5)
+                ctx.stroke()
+
+    ctx.restore()
+
+    # Plot border (drawn on top of clipped curves)
+    ctx.set_source_rgb(0.65, 0.70, 0.75)
+    ctx.set_line_width(1.5)
+    ctx.rectangle(margin_left, margin_top, plot_w, plot_h)
+    ctx.stroke()
 
     # Chart Title
     ctx.set_source_rgb(0.1, 0.15, 0.2)
@@ -384,11 +445,73 @@ def render_chart(
     ctx.show_text(y_label)
     ctx.restore()
 
-    # Legend in top-right or designated area
-    legend_x = margin_left + plot_w - 220
-    legend_y = margin_top + 20
-    ctx.set_source_rgba(1.0, 1.0, 1.0, 0.85)
-    ctx.rectangle(legend_x - 10, legend_y - 10, 210, 25 * len(series_list) + 15)
+    # Legend in optimal whitespace area
+    legend_w = 175
+    legend_h = 24 * len(series_list) + 14
+
+    if legend_loc == "auto":
+        corners = {
+            "top_right": (margin_left + plot_w - legend_w - 15, margin_top + 15),
+            "bottom_left": (margin_left + 15, margin_top + plot_h - legend_h - 15),
+            "top_left": (margin_left + 15, margin_top + 15),
+            "bottom_right": (margin_left + plot_w - legend_w - 15, margin_top + plot_h - legend_h - 15),
+        }
+        # Find corner furthest from any point or segment
+        pixel_pts = []
+        segments = []
+        for s in series_list:
+            pts = s.get("points", [])
+            if s.get("draw_pareto", True):
+                pts = compute_pareto_frontier(pts, maximize_x=True, maximize_y=True)
+            prev_p = None
+            for p in pts:
+                px = transform_x(p[0])
+                py = transform_y(p[1])
+                pixel_pts.append((px, py))
+                if prev_p is not None and s.get("draw_pareto", True):
+                    segments.append((prev_p, (px, py)))
+                prev_p = (px, py)
+
+        best_loc = "top_right"
+        max_min_dist = -1e9
+        for loc, (lx, ly) in corners.items():
+            rx1, ry1 = lx - 10, ly - 10
+            rx2, ry2 = lx + legend_w + 10, ly + legend_h + 10
+            corner_min_dist = 1e9
+            for px, py in pixel_pts:
+                dx = max(rx1 - px, 0, px - rx2)
+                dy = max(ry1 - py, 0, py - ry2)
+                dist = math.hypot(dx, dy)
+                if dist < corner_min_dist:
+                    corner_min_dist = dist
+            for (x1, y1), (x2, y2) in segments:
+                for t in [0.2, 0.4, 0.6, 0.8]:
+                    mx = x1 + t * (x2 - x1)
+                    my = y1 + t * (y2 - y1)
+                    dx = max(rx1 - mx, 0, mx - rx2)
+                    dy = max(ry1 - my, 0, my - ry2)
+                    dist = math.hypot(dx, dy)
+                    if dist < corner_min_dist:
+                        corner_min_dist = dist
+            if corner_min_dist > max_min_dist:
+                max_min_dist = corner_min_dist
+                best_loc = loc
+        legend_x, legend_y = corners[best_loc]
+    elif legend_loc == "bottom_left":
+        legend_x = margin_left + 15
+        legend_y = margin_top + plot_h - legend_h - 15
+    elif legend_loc == "bottom_right":
+        legend_x = margin_left + plot_w - legend_w - 15
+        legend_y = margin_top + plot_h - legend_h - 15
+    elif legend_loc == "top_left":
+        legend_x = margin_left + 15
+        legend_y = margin_top + 15
+    else:  # top_right
+        legend_x = margin_left + plot_w - legend_w - 15
+        legend_y = margin_top + 15
+
+    ctx.set_source_rgba(1.0, 1.0, 1.0, 0.90)
+    ctx.rectangle(legend_x - 8, legend_y - 8, legend_w, legend_h)
     ctx.fill_preserve()
     ctx.set_source_rgb(0.75, 0.8, 0.85)
     ctx.set_line_width(1.0)
@@ -415,6 +538,19 @@ def render_chart(
         elif marker == "square":
             ctx.rectangle(legend_x + 8, cy - 4.5, 9, 9)
             ctx.fill()
+        elif marker == "diamond":
+            ctx.move_to(legend_x + 12.5, cy - 5)
+            ctx.line_to(legend_x + 18, cy)
+            ctx.line_to(legend_x + 12.5, cy + 5)
+            ctx.line_to(legend_x + 7, cy)
+            ctx.close_path()
+            ctx.fill()
+        elif marker == "triangle":
+            ctx.move_to(legend_x + 12.5, cy - 5)
+            ctx.line_to(legend_x + 18, cy + 4.5)
+            ctx.line_to(legend_x + 7, cy + 4.5)
+            ctx.close_path()
+            ctx.fill()
 
         # Text
         ctx.set_source_rgb(0.2, 0.25, 0.3)
@@ -424,3 +560,146 @@ def render_chart(
     # Write surface to PNG
     surface.write_to_png(output_path)
     print(f"Chart saved successfully: {output_path}")
+
+
+def measure_memory_footprint(build_func, *args, **kwargs):
+    """
+    Measures the incremental resident memory (RSS in MB) allocated by build_func(*args, **kwargs).
+    Returns (result, elapsed_seconds, mem_delta_mb).
+    """
+    import gc
+    import psutil
+    gc.collect()
+    proc = psutil.Process()
+    mem_before = proc.memory_info().rss
+    t0 = time.perf_counter()
+    result = build_func(*args, **kwargs)
+    elapsed_time = time.perf_counter() - t0
+    gc.collect()
+    mem_after = proc.memory_info().rss
+    mem_delta_mb = max(0.01, (mem_after - mem_before) / (1024.0 * 1024.0))
+    return result, elapsed_time, mem_delta_mb
+
+
+def render_grouped_bar_chart(
+    categories,
+    series_dict,
+    title,
+    x_label,
+    y_label,
+    output_path,
+    log_y=False,
+    unit="",
+    figsize=(10, 6)
+):
+    """
+    Renders a publication-ready grouped bar chart (histogram) comparing algorithms across categories.
+
+    Parameters
+    ----------
+    categories : list of str
+        Category labels for X-axis (e.g. ["d=32", "d=64", "d=128"]).
+    series_dict : dict of {str: list of float}
+        Mapping of algorithm names to their values across categories.
+    title : str
+        Chart title.
+    x_label : str
+        X-axis label.
+    y_label : str
+        Y-axis label.
+    output_path : str or Path
+        Destination PNG path.
+    log_y : bool, default=False
+        Whether to use log scale on Y-axis.
+    unit : str, default=""
+        Unit suffix for value annotations (e.g. "s", "ms", "MB").
+    """
+    os.environ.setdefault("MPLCONFIGDIR", "/tmp/matplotlib")
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import numpy as np
+
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+
+    algorithms = list(series_dict.keys())
+    n_series = len(algorithms)
+    n_categories = len(categories)
+
+    # Distinct color palette
+    palette = [
+        "#D32F2F",  # Crimson (VORTEX)
+        "#1976D2",  # Royal Blue (FLANN KD-Tree)
+        "#F57C00",  # Amber/Orange (FLANN KMeans-Tree)
+        "#388E3C",  # Emerald Green (NMSLIB VP-Tree)
+        "#7B1FA2",  # Purple
+        "#0097A7",  # Teal
+    ]
+
+    fig, ax = plt.subplots(figsize=figsize, dpi=180)
+    fig.patch.set_facecolor("#FCFDFF")
+    ax.set_facecolor("#FFFFFF")
+
+    indices = np.arange(n_categories)
+    bar_width = 0.8 / max(1, n_series)
+
+    for i, alg in enumerate(algorithms):
+        values = series_dict[alg]
+        x_positions = indices - (0.8 / 2) + (i + 0.5) * bar_width
+        color = palette[i % len(palette)]
+        bars = ax.bar(x_positions, values, width=bar_width * 0.92, label=alg, color=color, alpha=0.92, edgecolor="black", linewidth=0.5)
+
+        # Annotate values on top of bars
+        for bar, val in zip(bars, values):
+            h = bar.get_height()
+            if log_y:
+                text_y = h * 1.15
+            else:
+                text_y = h + 0.02 * max(1e-3, max(values))
+            if val < 0.01:
+                label_txt = f"{val:.3f}"
+            elif val < 10.0:
+                label_txt = f"{val:.2f}"
+            else:
+                label_txt = f"{val:.1f}"
+            if unit:
+                label_txt += f" {unit}"
+            ax.annotate(
+                label_txt,
+                xy=(bar.get_x() + bar.get_width() / 2, text_y),
+                xytext=(0, 2),
+                textcoords="offset points",
+                ha="center",
+                va="bottom",
+                fontsize=8,
+                fontweight="semibold",
+                color="#212121",
+                rotation=0
+            )
+
+    ax.set_title(title, fontsize=15, fontweight="bold", pad=16, color="#1A202C")
+    ax.set_xlabel(x_label, fontsize=12, fontweight="medium", labelpad=10, color="#2D3748")
+    ax.set_ylabel(y_label, fontsize=12, fontweight="medium", labelpad=10, color="#2D3748")
+    ax.set_xticks(indices)
+    ax.set_xticklabels(categories, fontsize=11, fontweight="semibold", color="#2D3748")
+
+    if log_y:
+        ax.set_yscale("log")
+        ax.grid(axis="y", which="both", linestyle="--", alpha=0.3, color="#718096")
+    else:
+        ax.grid(axis="y", linestyle="--", alpha=0.4, color="#A0AEC0")
+
+    ax.legend(
+        frameon=True,
+        facecolor="#F8FAFC",
+        edgecolor="#CBD5E1",
+        fontsize=10,
+        loc="upper center",
+        bbox_to_anchor=(0.5, 1.14),
+        ncol=n_series
+    )
+    plt.tight_layout()
+    plt.savefig(output_path)
+    plt.close(fig)
+    print(f"Histogram saved successfully: {output_path}")
+

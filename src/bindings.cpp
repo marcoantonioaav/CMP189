@@ -273,6 +273,89 @@ static PyObject* py_flann_predict(PyObject* self, PyObject* args) {
     return make_py_list(preds);
 }
 
+// ============================================================================
+// 3. FlannKMeansTree Binding
+// ============================================================================
+struct FlannKMeansContainer {
+    Dataset points;
+    FlannKMeansTree tree;
+};
+
+static void flann_kmeans_destructor(PyObject* capsule) {
+    auto* obj = static_cast<FlannKMeansContainer*>(PyCapsule_GetPointer(capsule, "vortex.FlannKMeansTree"));
+    delete obj;
+}
+
+static PyObject* py_flann_kmeans_create(PyObject* self, PyObject* args) {
+    (void)self;
+    (void)args;
+    auto* container = new FlannKMeansContainer();
+    return PyCapsule_New(container, "vortex.FlannKMeansTree", flann_kmeans_destructor);
+}
+
+static PyObject* py_flann_kmeans_fit(PyObject* self, PyObject* args) {
+    (void)self;
+    PyObject* capsule = nullptr;
+    PyObject* py_points = nullptr;
+    int branching = 32;
+    int iterations = 11;
+    float cb_index = 0.2f;
+
+    if (!PyArg_ParseTuple(args, "OO|iif", &capsule, &py_points, &branching, &iterations, &cb_index)) return nullptr;
+    auto* container = static_cast<FlannKMeansContainer*>(PyCapsule_GetPointer(capsule, "vortex.FlannKMeansTree"));
+    if (!container) return nullptr;
+
+    if (!parse_dataset(py_points, container->points)) return nullptr;
+
+    Py_BEGIN_ALLOW_THREADS
+    container->tree.build(container->points, branching, iterations, cb_index);
+    Py_END_ALLOW_THREADS
+
+    return PyFloat_FromDouble(container->tree.get_build_time_ms());
+}
+
+static PyObject* py_flann_kmeans_query(PyObject* self, PyObject* args) {
+    (void)self;
+    PyObject* capsule = nullptr;
+    PyObject* py_q = nullptr;
+    int checks = 32;
+    float eps = 0.0f;
+    if (!PyArg_ParseTuple(args, "OO|if", &capsule, &py_q, &checks, &eps)) return nullptr;
+
+    auto* container = static_cast<FlannKMeansContainer*>(PyCapsule_GetPointer(capsule, "vortex.FlannKMeansTree"));
+    if (!container) return nullptr;
+
+    Point q;
+    if (!parse_point(py_q, q)) return nullptr;
+
+    int idx = container->tree.query(q, checks, eps);
+    return PyLong_FromLong(idx);
+}
+
+static PyObject* py_flann_kmeans_predict(PyObject* self, PyObject* args) {
+    (void)self;
+    PyObject* capsule = nullptr;
+    PyObject* py_queries = nullptr;
+    int checks = 32;
+    float eps = 0.0f;
+    if (!PyArg_ParseTuple(args, "OO|if", &capsule, &py_queries, &checks, &eps)) return nullptr;
+
+    auto* container = static_cast<FlannKMeansContainer*>(PyCapsule_GetPointer(capsule, "vortex.FlannKMeansTree"));
+    if (!container) return nullptr;
+
+    Dataset queries;
+    if (!parse_dataset(py_queries, queries)) return nullptr;
+
+    std::vector<int> preds(queries.size());
+    Py_BEGIN_ALLOW_THREADS
+    for (size_t i = 0; i < queries.size(); ++i) {
+        preds[i] = container->tree.query(queries[i], checks, eps);
+    }
+    Py_END_ALLOW_THREADS
+
+    return make_py_list(preds);
+}
+
 // Method table
 static PyMethodDef VortexMethods[] = {
     {"vortex_create", py_vortex_create, METH_NOARGS, "Create VortexIndex instance"},
@@ -284,6 +367,11 @@ static PyMethodDef VortexMethods[] = {
     {"flann_fit", py_flann_fit, METH_VARARGS, "Build FlannKDTree on dataset"},
     {"flann_query", py_flann_query, METH_VARARGS, "Query single point in FlannKDTree"},
     {"flann_predict", py_flann_predict, METH_VARARGS, "Query batch of points in FlannKDTree"},
+
+    {"flann_kmeans_create", py_flann_kmeans_create, METH_NOARGS, "Create FlannKMeansTree instance"},
+    {"flann_kmeans_fit", py_flann_kmeans_fit, METH_VARARGS, "Build FlannKMeansTree on dataset"},
+    {"flann_kmeans_query", py_flann_kmeans_query, METH_VARARGS, "Query single point in FlannKMeansTree"},
+    {"flann_kmeans_predict", py_flann_kmeans_predict, METH_VARARGS, "Query batch of points in FlannKMeansTree"},
 
     {nullptr, nullptr, 0, nullptr}
 };

@@ -140,3 +140,49 @@ class FlannKDTree:
             "num_trees": self.num_trees
         }
 
+
+class FlannKMeansTree:
+    """
+    FLANN Hierarchical KMeans-Tree supporting hierarchical cluster searches.
+    
+    Parameters
+    ----------
+    branching : int, default=32
+        Branching factor for hierarchical k-means tree.
+    iterations : int, default=11
+        Maximum iterations per k-means clustering stage.
+    cb_index : float, default=0.2
+        Cluster boundary index used during priority search.
+    """
+
+    def __init__(self, branching=32, iterations=11, cb_index=0.2):
+        self.branching = int(branching)
+        self.iterations = int(iterations)
+        self.cb_index = float(cb_index)
+        self._handle = _vortex.flann_kmeans_create()
+        self.build_time_ms = 0.0
+
+    def fit(self, X):
+        """Build FLANN KMeans-Tree index on dataset X."""
+        self.build_time_ms = _vortex.flann_kmeans_fit(
+            self._handle, X, self.branching, self.iterations, self.cb_index
+        )
+        return self
+
+    def query(self, q, checks=32, eps=0.0):
+        """Find nearest neighbor for single query point q."""
+        return _vortex.flann_kmeans_query(self._handle, q, int(checks), float(eps))
+
+    def predict(self, queries, checks=32, eps=0.0):
+        """Batch query for a list of points."""
+        return _vortex.flann_kmeans_predict(self._handle, queries, int(checks), float(eps))
+
+    def get_stats(self):
+        return {
+            "build_time_ms": self.build_time_ms,
+            "branching": self.branching,
+            "iterations": self.iterations,
+            "cb_index": self.cb_index
+        }
+
+

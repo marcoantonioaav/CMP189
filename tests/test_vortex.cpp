@@ -129,6 +129,25 @@ void test_flann_kd_tree() {
     std::cout << "[PASS] test_flann_kd_tree\n";
 }
 
+void test_flann_kmeans_tree() {
+    Dataset pts = {
+        {0.1f, 0.1f},
+        {0.9f, 0.1f},
+        {0.1f, 0.9f},
+        {0.9f, 0.9f}
+    };
+
+    FlannKMeansTree flann;
+    flann.build(pts, 2, 5, 0.2f);
+
+    assert(flann.query({0.15f, 0.15f}, 32) == 0);
+    assert(flann.query({0.85f, 0.15f}, 32) == 1);
+    assert(flann.query({0.15f, 0.85f}, 32) == 2);
+    assert(flann.query({0.85f, 0.85f}, 32) == 3);
+
+    std::cout << "[PASS] test_flann_kmeans_tree\n";
+}
+
 void test_vortex_variance_split() {
     // Points stretched along dimension 0, clustered along dimension 1
     Dataset pts = {
@@ -172,6 +191,7 @@ int main() {
     test_vortex_end_to_end();
     test_vortex_variance_split();
     test_flann_kd_tree();
+    test_flann_kmeans_tree();
     std::cout << "All VORTEX C++ unit tests PASSED!\n";
     return 0;
 }

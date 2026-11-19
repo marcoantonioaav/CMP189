@@ -79,6 +79,15 @@ class TestVortexPython(unittest.TestCase):
         preds = flann.predict(self.queries, checks=32)
         self.assertEqual(preds, [0, 1, 2, 3])
 
+    def test_flann_kmeans_tree(self):
+        flann = vortex.FlannKMeansTree(branching=2, iterations=5, cb_index=0.2)
+        flann.fit(self.pts)
+        preds = flann.predict(self.queries, checks=32)
+        self.assertEqual(preds, [0, 1, 2, 3])
+        stats = flann.get_stats()
+        self.assertIn("build_time_ms", stats)
+        self.assertEqual(stats["branching"], 2)
+
     def test_toy_2d_generation(self):
         toy = generate_toy_2d(n=25, seed=42)
         self.assertEqual(len(toy), 25)
