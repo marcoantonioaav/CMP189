@@ -138,11 +138,12 @@ The table below summarizes the implementation status of all six theoretical exte
 ### 3.3 Extension 3: Bounded Voronoi Truncation via $r_{\max}$
 
 * **Implementation (`include/vortex/vortex.hpp`):**
-  - If `params_.r_max > 0.0f`, each node computes $D_{\min}^{\text{local}} = \min_{p \in \{p^*\} \cup \mathcal{N}_{\mathcal{G}}(p^*)} D_{\min}(R_u, p)$.
-  - If $D_{\min}^{\text{local}} > r_{\max}$, subdivision terminates immediately as `LeafType::OUT_OF_BOUNDS`.
+  - Supports three modes via `r_max`: `0.0` / `None` (disabled, default), `"auto"` (`-1.0f` in C++, resolving `effective_r_max = nn_mean + 4 * nn_std` from 1-NN distances already sorted in `ProximityGraph`), or an explicit positive `float`.
+  - If `effective_r_max > 0.0f`, each node computes $D_{\min}^{\text{local}} = \min_{p \in \{p^*\} \cup \mathcal{N}_{\mathcal{G}}(p^*)} D_{\min}(R_u, p)$.
+  - If $D_{\min}^{\text{local}} > \text{effective\_r\_max}$, subdivision terminates immediately as `LeafType::OUT_OF_BOUNDS`.
   - The leaf stores the boundary hull candidates $\mathcal{C}(u) = \{p^*\} \cup \mathcal{N}_{\mathcal{G}}(p^*)$.
   - Any query falling into these regions is answered via best-effort local scan over $\mathcal{C}(u)$ without throwing runtime exceptions.
-* **Controlled via:** `r_max` (`float`, default: `0.0` = disabled).
+* **Controlled via:** `r_max` (`float | "auto" | None`, default: `0.0` = disabled).
 
 ---
 
@@ -224,7 +225,7 @@ The following parameters are exposed in `VortexParams` (C++) and `Vortex` (Pytho
 | :--- | :---: | :---: | :--- |
 | `epsilon` | `float` | `0.1` | Multiplicative error tolerance factor for $(1+\epsilon)$-ANN (Theorem 2). |
 | `max_depth` | `int` | `64` | Maximum tree depth limit safeguard. |
-| `r_max` | `float` | `0.0` | Extension 3 relevance radius (`0.0` = disabled; `> 0.0` = void truncation). |
+| `r_max` | `float \| "auto" \| None` | `0.0` | Extension 3 relevance radius (`0.0`/`None` = disabled; `"auto"` = `nn_mean + 3*nn_std`; `> 0.0` = void truncation). |
 | `k_pool` | `int` | `64` | Candidate pool size for NN-Descent graph construction. |
 | `max_degree` | `int` | `24` | Maximum out-degree $M$ after RNG angular occlusion pruning. |
 | `min_degree` | `int` | `0` | Minimum direct nearest neighbors preserved before pruning. |
@@ -255,6 +256,7 @@ The following structural metrics are collected during index compilation and expo
 - `exact_leaves`: Leaves certified as pure Voronoi cells via Theorem 1 ($\mathcal{O}(1)$ query time).
 - `approx_leaves`: Leaves terminating via $(1+\epsilon)$ diameter thresholding or `max_depth`.
 - `out_of_bounds_leaves`: Distant empty space leaves terminated via $r_{\max}$ truncation.
+- `effective_r_max`: Resolved relevance radius used during build (`0.0` if disabled; `nn_mean + 3*nn_std` if `"auto"`).
 - `coalesced_leaves`: Number of sibling leaf pairs successfully collapsed bottom-up.
 - `total_bucket_entries`: Total integer candidate IDs stored across all leaf `candidate_bucket` vectors.
 - `max_depth`: Maximum depth observed in the compiled tree.

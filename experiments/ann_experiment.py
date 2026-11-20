@@ -83,7 +83,7 @@ def benchmark_vortex(train_data, query_data, gt_indices, gt_distances, configs, 
             enable_coalescing=True,
             enable_buckets=True,
             enable_variance_split=True,
-            r_max=0.01,
+            r_max="auto",
         )
         vortex.fit(train_list)
         build_time_s = time.perf_counter() - t0
@@ -102,7 +102,12 @@ def benchmark_vortex(train_data, query_data, gt_indices, gt_distances, configs, 
         if i == mid_idx:
             rep_build_time_s = build_time_s
             vortex_mem_mb = cfg_mem_mb
-            print(f"  VORTEX Representative (depth={cfg['depth']}, k={k_pool}, deg={max_deg}) Indexing Time: {rep_build_time_s:.2f} s | Memory Footprint: {vortex_mem_mb:.2f} MB (Nodes: {cfg_stats.get('total_nodes', 0)})")
+            print(
+                f"  VORTEX Representative (depth={cfg['depth']}, k={k_pool}, deg={max_deg}, "
+                f"r_max={cfg_stats.get('effective_r_max', 0.0):.3f}) "
+                f"Indexing Time: {rep_build_time_s:.2f} s | Memory Footprint: {vortex_mem_mb:.2f} MB "
+                f"(Nodes: {cfg_stats.get('total_nodes', 0)}, OOB: {cfg_stats.get('out_of_bounds_leaves', 0)})"
+            )
 
         t_q0 = time.perf_counter()
         preds = vortex.predict(query_list)

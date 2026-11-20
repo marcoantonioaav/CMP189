@@ -140,10 +140,11 @@ static PyObject* py_vortex_fit(PyObject* self, PyObject* args, PyObject* kwargs)
     Py_END_ALLOW_THREADS
 
     const auto& s = container->index.get_stats();
-    return Py_BuildValue("{s:d,s:d,s:d,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:d}",
+    return Py_BuildValue("{s:d,s:d,s:d,s:d,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:d}",
                          "graph_build_time_ms", s.graph_build_time_ms,
                          "tree_build_time_ms", s.tree_build_time_ms,
                          "total_build_time_ms", s.total_build_time_ms,
+                         "effective_r_max", static_cast<double>(s.effective_r_max),
                          "total_nodes", static_cast<unsigned long long>(s.total_nodes),
                          "leaf_nodes", static_cast<unsigned long long>(s.leaf_nodes),
                          "exact_leaves", static_cast<unsigned long long>(s.exact_leaves),

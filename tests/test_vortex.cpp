@@ -226,6 +226,37 @@ void test_vortex_empty_box_exact_and_bucket_decoupling() {
     std::cout << "[PASS] test_vortex_empty_box_exact_and_bucket_decoupling\n";
 }
 
+void test_vortex_auto_r_max_and_oob_coalescing() {
+    // 2 tight clusters far apart in [0, 1]^2
+    Dataset pts = {
+        {0.10f, 0.10f}, {0.12f, 0.10f}, {0.10f, 0.12f}, {0.12f, 0.12f},
+        {0.88f, 0.88f}, {0.90f, 0.88f}, {0.88f, 0.90f}, {0.90f, 0.90f}
+    };
+
+    VortexParams p;
+    p.epsilon = 0.05f;
+    p.max_depth = 12;
+    p.k_pool = 4;
+    p.max_degree = 4;
+    p.min_degree = 2;
+    p.r_max = -1.0f; // auto: nn_mean + 3 * nn_std
+    p.enable_coalescing = true;
+    p.enable_buckets = true;
+
+    VortexIndex idx;
+    idx.build(pts, p);
+    const auto& st = idx.get_stats();
+
+    // 1-NN distances are ~0.02 with near-zero std, so auto r_max should be ~0.02..0.03
+    assert(st.effective_r_max > 0.0f && st.effective_r_max < 0.1f);
+    assert(st.out_of_bounds_leaves > 0);
+    // In-cluster queries still resolve accurately
+    assert(idx.query({0.101f, 0.101f}) == 0);
+    assert(idx.query({0.899f, 0.899f}) == 7);
+
+    std::cout << "[PASS] test_vortex_auto_r_max_and_oob_coalescing\n";
+}
+
 int main() {
     std::cout << "Running VORTEX C++ unit tests...\n";
     test_hyperrectangle();
@@ -234,6 +265,7 @@ int main() {
     test_vortex_end_to_end();
     test_vortex_variance_split();
     test_vortex_empty_box_exact_and_bucket_decoupling();
+    test_vortex_auto_r_max_and_oob_coalescing();
     test_flann_kd_tree();
     test_flann_kmeans_tree();
     std::cout << "All VORTEX C++ unit tests PASSED!\n";

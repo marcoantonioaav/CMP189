@@ -76,6 +76,31 @@ class TestVortexPython(unittest.TestCase):
         self.assertEqual(s_yes["approx_leaves"], s_no["approx_leaves"])
         self.assertEqual(t_yes.query([0.95, 0.95]), 1)
 
+    def test_vortex_auto_r_max_and_validation(self):
+        pts = [
+            [0.10, 0.10], [0.12, 0.10], [0.10, 0.12], [0.12, 0.12],
+            [0.88, 0.88], [0.90, 0.88], [0.88, 0.90], [0.90, 0.90],
+        ]
+        tree_auto = vortex.Vortex(
+            epsilon=0.05, r_max="auto", max_depth=12, k_pool=4, max_degree=4, min_degree=2
+        )
+        tree_auto.fit(pts)
+        st = tree_auto.get_stats()
+        self.assertGreater(st["effective_r_max"], 0.0)
+        self.assertLess(st["effective_r_max"], 0.1)
+        self.assertGreater(st["out_of_bounds_leaves"], 0)
+        self.assertEqual(tree_auto.query([0.101, 0.101]), 0)
+        self.assertEqual(tree_auto.query([0.899, 0.899]), 7)
+
+        tree_none = vortex.Vortex(epsilon=0.05, r_max=None, max_depth=8, k_pool=4, max_degree=4)
+        tree_none.fit(pts)
+        self.assertEqual(tree_none.get_stats()["effective_r_max"], 0.0)
+
+        with self.assertRaises(ValueError):
+            vortex.Vortex(r_max=-0.5)
+        with self.assertRaises(ValueError):
+            vortex.Vortex(r_max="invalid")
+
     def test_vortex_variance_split(self):
         stretched = [
             [0.1, 0.5],

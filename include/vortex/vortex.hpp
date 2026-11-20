@@ -13,7 +13,7 @@ namespace vortex {
 
 struct VortexParams {
     float epsilon = 0.1f;             // Multiplicative tolerance factor for (1+eps)-ANN (Theorem 2)
-    float r_max = 0.0f;               // Extension 3: 0.0 = disabled, > 0.0 = r_max void truncation
+    float r_max = 0.0f;               // Extension 3: 0.0 = disabled, < 0.0 = auto (nn_mean + 3*nn_std), > 0.0 = explicit radius
     size_t max_depth = 64;            // Maximum recursion depth limit
     size_t k_pool = 64;               // NN-Descent candidate pool size
     size_t max_degree = 24;           // Max out-degree M after RNG angular occlusion pruning
@@ -34,6 +34,7 @@ struct VortexStats {
     size_t total_bucket_entries = 0;
     size_t max_depth = 0;
     double avg_leaf_depth = 0.0;
+    float effective_r_max = 0.0f;
     double graph_build_time_ms = 0.0;
     double tree_build_time_ms = 0.0;
     double total_build_time_ms = 0.0;
@@ -84,6 +85,14 @@ public:
         // 3. Precompute Proximity Graph Oracle via NN-Descent + RNG Pruning (Section 5.1)
         graph_.build(points, params_.k_pool, params_.max_degree, params_.min_degree, params_.nndescent_iters);
         stats_.graph_build_time_ms = graph_.build_time_ms;
+
+        // Resolve effective r_max (0.0 = disabled, < 0.0 = auto: nn_mean + 4 * nn_std)
+        if (params_.r_max < 0.0f) {
+            effective_r_max_ = graph_.nn_mean + 4.0f * graph_.nn_std;
+        } else {
+            effective_r_max_ = params_.r_max;
+        }
+        stats_.effective_r_max = effective_r_max_;
 
         // 4. Recursive VORTEX Tree Partitioning
         auto tree_start = std::chrono::high_resolution_clock::now();
@@ -157,6 +166,7 @@ private:
     std::unique_ptr<VortexNode> root_;
     size_t dim_ = 0;
     float tau_safe_ = 1e-6f;
+    float effective_r_max_ = 0.0f;
 
     int find_closest_graph_site(const Point& target, int start_idx, size_t ef = 16) const {
         size_t n = points_->size();
@@ -243,12 +253,12 @@ private:
         const std::vector<int>& pcand = graph_.adj[p_star];
 
         // 3. Extension 3: r_max Bounded Voronoi Truncation
-        if (params_.r_max > 0.0f) {
+        if (effective_r_max_ > 0.0f) {
             float d_min_local = box.dist_min((*points_)[p_star]);
             for (int nb : pcand) {
                 d_min_local = std::min(d_min_local, box.dist_min((*points_)[nb]));
             }
-            if (d_min_local > params_.r_max) {
+            if (d_min_local > effective_r_max_) {
                 node->leaf_type = LeafType::OUT_OF_BOUNDS;
                 node->candidate_bucket = {p_star};
                 for (int nb : pcand) {
@@ -475,6 +485,8 @@ private:
                 node->representative_idx = node->left->representative_idx;
                 if (node->left->leaf_type == LeafType::EXACT && node->right->leaf_type == LeafType::EXACT) {
                     node->leaf_type = LeafType::EXACT;
+                } else if (node->left->leaf_type == LeafType::OUT_OF_BOUNDS && node->right->leaf_type == LeafType::OUT_OF_BOUNDS) {
+                    node->leaf_type = LeafType::OUT_OF_BOUNDS;
                 } else {
                     node->leaf_type = LeafType::APPROXIMATE;
                 }

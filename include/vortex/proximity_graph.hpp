@@ -23,12 +23,16 @@ class ProximityGraph {
 public:
     std::vector<std::vector<int>> adj;
     double build_time_ms = 0.0;
+    float nn_mean = 0.0f;
+    float nn_std = 0.0f;
 
     ProximityGraph() = default;
 
     void clear() {
         adj.clear();
         adj.shrink_to_fit();
+        nn_mean = 0.0f;
+        nn_std = 0.0f;
     }
 
     void build(const Dataset& points,
@@ -85,6 +89,31 @@ public:
             }
 
             if (updates == 0) break;
+        }
+
+        // Compute 1-NN distance statistics from sorted NN-Descent pools before RNG pruning
+        double sum_d = 0.0;
+        size_t nn_count = 0;
+        for (size_t i = 0; i < n; ++i) {
+            if (!pools[i].empty()) {
+                sum_d += static_cast<double>(pools[i][0].dist);
+                ++nn_count;
+            }
+        }
+        if (nn_count > 0) {
+            double mean_d = sum_d / static_cast<double>(nn_count);
+            double sum_sq = 0.0;
+            for (size_t i = 0; i < n; ++i) {
+                if (!pools[i].empty()) {
+                    double diff = static_cast<double>(pools[i][0].dist) - mean_d;
+                    sum_sq += diff * diff;
+                }
+            }
+            nn_mean = static_cast<float>(mean_d);
+            nn_std = static_cast<float>(std::sqrt(sum_sq / static_cast<double>(nn_count)));
+        } else {
+            nn_mean = 0.0f;
+            nn_std = 0.0f;
         }
 
         // 3. RNG Angular Occlusion Pruning (Section 5.1, Eq. 23)

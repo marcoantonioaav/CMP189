@@ -22,8 +22,11 @@ class Vortex:
     ----------
     epsilon : float, default=0.1
         Multiplicative approximation tolerance factor (Theorem 2).
-    r_max : float, default=0.0
-        Maximum relevance radius (Extension 3). 0.0 disables r_max truncation.
+    r_max : float, "auto", or None, default=0.0
+        Maximum relevance radius (Extension 3).
+        - 0.0 or None disables r_max void truncation.
+        - "auto" sets r_max = nn_mean + 3 * nn_std from 1-NN graph statistics.
+        - A positive float sets an explicit Euclidean truncation radius.
     max_depth : int, default=64
         Maximum tree depth safeguard.
     k_pool : int, default=64
@@ -42,6 +45,19 @@ class Vortex:
         Subspace coordinate variance split selection to maximize information gain (Extension 4).
     """
 
+    @staticmethod
+    def _parse_r_max(r_max):
+        if r_max is None:
+            return 0.0
+        if isinstance(r_max, str):
+            if r_max.lower() == "auto":
+                return -1.0
+            raise ValueError(f"Invalid r_max string '{r_max}'. Expected 'auto', None, or a non-negative float.")
+        val = float(r_max)
+        if val < 0.0:
+            raise ValueError(f"Invalid r_max={val}. Use 'auto' or a non-negative float (>= 0.0).")
+        return val
+
     def __init__(self,
                  epsilon=0.1,
                  r_max=0.0,
@@ -54,7 +70,8 @@ class Vortex:
                  enable_buckets=True,
                  enable_variance_split=True):
         self.epsilon = float(epsilon)
-        self.r_max = float(r_max)
+        self.r_max = r_max
+        self._r_max_cpp = self._parse_r_max(r_max)
         self.max_depth = int(max_depth)
         self.k_pool = int(k_pool)
         self.max_degree = int(max_degree)
@@ -78,7 +95,7 @@ class Vortex:
         """
         self.stats = _vortex.vortex_fit(
             self._handle, X,
-            self.epsilon, self.r_max,
+            self.epsilon, self._r_max_cpp,
             self.max_depth, self.k_pool, self.max_degree, self.min_degree,
             self.iters,
             int(self.enable_coalescing),
