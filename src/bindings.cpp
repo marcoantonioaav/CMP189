@@ -140,7 +140,7 @@ static PyObject* py_vortex_fit(PyObject* self, PyObject* args, PyObject* kwargs)
     Py_END_ALLOW_THREADS
 
     const auto& s = container->index.get_stats();
-    return Py_BuildValue("{s:d,s:d,s:d,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:d}",
+    return Py_BuildValue("{s:d,s:d,s:d,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:d}",
                          "graph_build_time_ms", s.graph_build_time_ms,
                          "tree_build_time_ms", s.tree_build_time_ms,
                          "total_build_time_ms", s.total_build_time_ms,
@@ -150,6 +150,7 @@ static PyObject* py_vortex_fit(PyObject* self, PyObject* args, PyObject* kwargs)
                          "approx_leaves", static_cast<unsigned long long>(s.approx_leaves),
                          "out_of_bounds_leaves", static_cast<unsigned long long>(s.out_of_bounds_leaves),
                          "coalesced_leaves", static_cast<unsigned long long>(s.coalesced_leaves),
+                         "total_bucket_entries", static_cast<unsigned long long>(s.total_bucket_entries),
                          "max_depth", static_cast<unsigned long long>(s.max_depth),
                          "avg_leaf_depth", s.avg_leaf_depth);
 }

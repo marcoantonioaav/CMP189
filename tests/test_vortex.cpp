@@ -183,6 +183,49 @@ void test_vortex_variance_split() {
     std::cout << "[PASS] test_vortex_variance_split\n";
 }
 
+void test_vortex_empty_box_exact_and_bucket_decoupling() {
+    // Two points clustered in the bottom-left corner of [0, 1]^2:
+    // Upper/right regions have |Pin| == 0 (empty boxes) but lie strictly inside p1's Voronoi cell.
+    Dataset pts = {
+        {0.05f, 0.05f},
+        {0.15f, 0.05f}
+    };
+
+    VortexParams p_no_buckets;
+    p_no_buckets.epsilon = 0.05f;
+    p_no_buckets.max_depth = 10;
+    p_no_buckets.k_pool = 1;
+    p_no_buckets.max_degree = 1;
+    p_no_buckets.min_degree = 1;
+    p_no_buckets.enable_coalescing = false;
+    p_no_buckets.enable_buckets = false;
+
+    VortexIndex idx_no_buckets;
+    idx_no_buckets.build(pts, p_no_buckets);
+    const auto& s_no = idx_no_buckets.get_stats();
+
+    assert(s_no.total_bucket_entries == 0);
+    assert(s_no.exact_leaves >= 2);
+    assert(idx_no_buckets.query({0.95f, 0.95f}) == 1);
+    assert(idx_no_buckets.query({0.02f, 0.95f}) == 0);
+
+    // Enabling buckets must NOT change tree structure / early stopping; it only enables candidate buckets at approximate leaves.
+    VortexParams p_buckets = p_no_buckets;
+    p_buckets.enable_buckets = true;
+
+    VortexIndex idx_buckets;
+    idx_buckets.build(pts, p_buckets);
+    const auto& s_yes = idx_buckets.get_stats();
+
+    assert(s_yes.exact_leaves == s_no.exact_leaves);
+    assert(s_yes.approx_leaves == s_no.approx_leaves);
+    assert(s_yes.max_depth == s_no.max_depth);
+    assert(idx_buckets.query({0.95f, 0.95f}) == 1);
+    assert(idx_buckets.query({0.02f, 0.95f}) == 0);
+
+    std::cout << "[PASS] test_vortex_empty_box_exact_and_bucket_decoupling\n";
+}
+
 int main() {
     std::cout << "Running VORTEX C++ unit tests...\n";
     test_hyperrectangle();
@@ -190,6 +233,7 @@ int main() {
     test_proximity_graph_rng();
     test_vortex_end_to_end();
     test_vortex_variance_split();
+    test_vortex_empty_box_exact_and_bucket_decoupling();
     test_flann_kd_tree();
     test_flann_kmeans_tree();
     std::cout << "All VORTEX C++ unit tests PASSED!\n";

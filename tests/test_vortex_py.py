@@ -49,10 +49,32 @@ class TestVortexPython(unittest.TestCase):
         train = generate_uniform_data(100, 4, seed=42)
         test = generate_uniform_data(20, 4, seed=123)
 
-        tree = vortex.Vortex(epsilon=0.05, max_depth=32, k_pool=32, max_degree=16)
+        tree = vortex.Vortex(epsilon=0.05, max_depth=14, k_pool=32, max_degree=16)
         tree.fit(train)
         preds = tree.predict(test)
         self.assertEqual(len(preds), len(test))
+
+    def test_vortex_empty_box_exact_and_bucket_decoupling(self):
+        pts = [[0.05, 0.05], [0.15, 0.05]]
+        t_no = vortex.Vortex(
+            epsilon=0.05, max_depth=10, k_pool=1, max_degree=1, min_degree=1,
+            enable_coalescing=False, enable_buckets=False
+        )
+        t_no.fit(pts)
+        s_no = t_no.get_stats()
+        self.assertEqual(s_no["total_bucket_entries"], 0)
+        self.assertGreaterEqual(s_no["exact_leaves"], 2)
+        self.assertEqual(t_no.query([0.95, 0.95]), 1)
+
+        t_yes = vortex.Vortex(
+            epsilon=0.05, max_depth=10, k_pool=1, max_degree=1, min_degree=1,
+            enable_coalescing=False, enable_buckets=True
+        )
+        t_yes.fit(pts)
+        s_yes = t_yes.get_stats()
+        self.assertEqual(s_yes["exact_leaves"], s_no["exact_leaves"])
+        self.assertEqual(s_yes["approx_leaves"], s_no["approx_leaves"])
+        self.assertEqual(t_yes.query([0.95, 0.95]), 1)
 
     def test_vortex_variance_split(self):
         stretched = [

@@ -23,17 +23,19 @@ def generate_uniform(n, dim, seed=42):
     return rng.uniform(0.0, 1.0, size=(n, dim)).astype(np.float32)
 
 
-def generate_clustered(n, dim, n_clusters=10, std=0.05, seed=42):
+def generate_clustered(n, dim, n_clusters=10, std=0.05, seed=42, centers_seed=None):
     """
     Generates n points sampled from a Gaussian mixture model in [0, 1]^dim.
-    Cluster centers are placed uniformly in [0.15, 0.85]^dim.
-    Points are clipped to [0, 1]^dim.
+    Cluster centers are placed uniformly in [0.15, 0.85]^dim using centers_seed
+    (defaults to seed if None). Points are clipped to [0, 1]^dim.
     """
-    rng = np.random.default_rng(seed)
-    centers = rng.uniform(0.15, 0.85, size=(n_clusters, dim)).astype(np.float32)
+    c_rng = np.random.default_rng(seed if centers_seed is None else centers_seed)
+    centers = c_rng.uniform(0.15, 0.85, size=(n_clusters, dim)).astype(np.float32)
+
+    p_rng = np.random.default_rng(seed)
     # Assign points to centers uniformly
-    assignments = rng.integers(0, n_clusters, size=n)
-    jitter = rng.normal(0.0, std, size=(n, dim)).astype(np.float32)
+    assignments = p_rng.integers(0, n_clusters, size=n)
+    jitter = p_rng.normal(0.0, std, size=(n, dim)).astype(np.float32)
     points = centers[assignments] + jitter
     # Bounded to [0, 1]^d
     np.clip(points, 0.0, 1.0, out=points)
@@ -109,8 +111,8 @@ def generate_dataset_suite(scale="10k", dims=(32, 64, 128), distributions=("unif
                 train_data = generate_uniform(n_train, dim, seed=42)
                 query_data = generate_uniform(n_query, dim, seed=1337)
             elif dist == "clustered":
-                train_data = generate_clustered(n_train, dim, n_clusters=10, std=0.05, seed=42)
-                query_data = generate_clustered(n_query, dim, n_clusters=10, std=0.05, seed=1337)
+                train_data = generate_clustered(n_train, dim, n_clusters=10, std=0.05, seed=42, centers_seed=42)
+                query_data = generate_clustered(n_query, dim, n_clusters=10, std=0.05, seed=1337, centers_seed=42)
             else:
                 raise ValueError(f"Unsupported distribution: {dist}")
 

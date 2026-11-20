@@ -31,6 +31,7 @@ struct VortexStats {
     size_t approx_leaves = 0;
     size_t out_of_bounds_leaves = 0;
     size_t coalesced_leaves = 0;
+    size_t total_bucket_entries = 0;
     size_t max_depth = 0;
     double avg_leaf_depth = 0.0;
     double graph_build_time_ms = 0.0;
@@ -197,7 +198,7 @@ private:
 
     std::vector<int> build_candidate_bucket(const HyperRectangle& box, int p_star, const std::vector<int>& active_cands) const {
         if (!params_.enable_buckets) {
-            return {p_star};
+            return {};
         }
         std::vector<int> bucket = {p_star};
         float d_max_pstar = box.dist_max((*points_)[p_star]);
@@ -259,9 +260,9 @@ private:
         }
 
         // 4. Exact Voronoi Leaf Check (Proposition 2 & Theorem 1)
-        // Guarded: only cells containing their representative (|Pin| == 1) check exactness against N_G(p*),
-        // preventing empty boundary cells (|Pin| == 0) from premature exactness against pruned RNG neighbors.
-        if (pin.size() == 1) {
+        // Checked before epsilon/max_depth for all cells with |Pin| <= 1 (including empty cells).
+        // Cells with |Pin| >= 2 contain multiple distinct sites and cannot be pure Voronoi leaves.
+        if (pin.size() <= 1) {
             float d_max_sq_star = box.dist_sq_max((*points_)[p_star]);
             bool any_competitor_survives = false;
             for (int pj_idx : pcand) {
@@ -299,16 +300,14 @@ private:
             }
         }
 
-        // 5. Multiplicative (1+eps)-ANN Stopping Check (Theorem 2) & Candidate Bucket Absorption (Extension 6)
+        // 5. Multiplicative (1+eps)-ANN Stopping Check (Theorem 2)
+        // enable_buckets only selects leaf representation (candidate bucket vs single representative).
         float diam_box = box.diameter();
         float dist_c_pstar = dist_l2(c_R, (*points_)[p_star]);
         float approx_threshold = (2.0f * params_.epsilon / (2.0f + params_.epsilon)) * dist_c_pstar;
         float stop_thresh = std::max(tau_safe_, approx_threshold);
 
-        // If box is empty and multi-representative buckets are enabled (Extension 6),
-        // the candidate bucket absorbs all surviving interface competitors directly
-        // without combinatorial empty-space orthogonal staircasing (Table 1, Section 7).
-        if ((params_.enable_buckets && pin.empty()) || diam_box <= stop_thresh || depth >= params_.max_depth) {
+        if (diam_box <= stop_thresh || depth >= params_.max_depth) {
             node->leaf_type = LeafType::APPROXIMATE;
             node->candidate_bucket = build_candidate_bucket(box, p_star, pcand);
             stats_.approx_leaves++;
@@ -518,6 +517,7 @@ private:
         stats_.exact_leaves = 0;
         stats_.approx_leaves = 0;
         stats_.out_of_bounds_leaves = 0;
+        stats_.total_bucket_entries = 0;
         stats_.max_depth = 0;
 
         while (!stack.empty()) {
@@ -529,6 +529,7 @@ private:
 
             if (curr->is_leaf()) {
                 stats_.leaf_nodes++;
+                stats_.total_bucket_entries += curr->candidate_bucket.size();
                 leaf_depth_sum += depth;
                 if (depth > stats_.max_depth) {
                     stats_.max_depth = depth;

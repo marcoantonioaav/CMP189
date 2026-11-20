@@ -41,7 +41,7 @@ To achieve this, the codebase adopts a streamlined architecture where:
 * **Concrete Implementation:**
   - Implemented in `include/vortex/types.hpp` as `is_box_contained_in_halfspace(...)`.
   - Squared L2 norms $\|p_i\|_2^2$ are cached globally in `norms_sq_` during build time to avoid redundant norm recalculations.
-  - Used in `build_node()` to certify pure Voronoi leaves (`LeafType::EXACT`).
+  - Used in `build_node()` before `epsilon` and `max_depth` stopping for all boxes with $|\mathcal{P}_{\text{in}}| \le 1$ (including empty boxes $|\mathcal{P}_{\text{in}}| = 0$) to certify pure Voronoi leaves (`LeafType::EXACT`). Boxes with $|\mathcal{P}_{\text{in}}| \ge 2$ contain multiple distinct sites and cannot lie within a single Voronoi cell.
 
 ---
 
@@ -189,8 +189,8 @@ The table below summarizes the implementation status of all six theoretical exte
 * **Implementation Status:** **Fully Implemented.**
 * **Concrete Implementation:**
   - Implemented in `build_candidate_bucket()` using the RNG neighbor list.
-  - At query time, if `curr->leaf_type != LeafType::EXACT`, evaluates exact distances against candidates in $\mathcal{C}(u)$ and returns $\arg\min_{p \in \mathcal{C}(u)} \|q - p\|_2$.
-  - In practice, $|\mathcal{C}(u)| \le 4$, incurring sub-microsecond latency while recovering exactness across cut boundary cells.
+  - `enable_buckets` strictly determines leaf representation (whether an `APPROXIMATE` leaf stores a candidate bucket $\mathcal{C}(u)$ or falls back to a single `representative_idx` with an empty bucket); it does **not** alter tree termination criteria (which remain governed solely by `EXACT` containment, `r_max`, `epsilon`, and `max_depth`).
+  - At query time, if `curr->leaf_type != LeafType::EXACT` and `candidate_bucket` is non-empty, evaluates exact distances against candidates in $\mathcal{C}(u)$ and returns $\arg\min_{p \in \mathcal{C}(u)} \|q - p\|_2$.
 * **Controlled via:** `enable_buckets` (`bool`, default: `true`).
 
 ---
@@ -253,9 +253,10 @@ The following structural metrics are collected during index compilation and expo
 - `total_nodes`: Total number of nodes allocated in the tree.
 - `leaf_nodes`: Number of terminal leaf nodes.
 - `exact_leaves`: Leaves certified as pure Voronoi cells via Theorem 1 ($\mathcal{O}(1)$ query time).
-- `approx_leaves`: Leaves terminating via $(1+\epsilon)$ diameter thresholding or candidate bucket absorption.
+- `approx_leaves`: Leaves terminating via $(1+\epsilon)$ diameter thresholding or `max_depth`.
 - `out_of_bounds_leaves`: Distant empty space leaves terminated via $r_{\max}$ truncation.
 - `coalesced_leaves`: Number of sibling leaf pairs successfully collapsed bottom-up.
+- `total_bucket_entries`: Total integer candidate IDs stored across all leaf `candidate_bucket` vectors.
 - `max_depth`: Maximum depth observed in the compiled tree.
 - `avg_leaf_depth`: Mean depth across all leaf nodes.
 - `graph_build_time_ms`: Time spent constructing the offline RNG proximity graph.

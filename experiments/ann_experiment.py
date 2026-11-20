@@ -63,52 +63,46 @@ def benchmark_vortex(train_data, query_data, gt_indices, gt_distances, configs, 
     train_list = train_data.tolist()
     query_list = query_data.tolist()
 
-    # Measure build time and memory footprint on middle configuration
-    mid_cfg = configs[len(configs) // 2]
-    def build_representative_vortex():
-        idx = Vortex(
-            max_depth=mid_cfg["depth"],
-            epsilon=mid_cfg["epsilon"],
-            k_pool=32,
-            max_degree=16,
-            min_degree=8,
-            iters=4,
-            enable_coalescing=True,
-            enable_buckets=True,
-            enable_variance_split=True,
-            r_max=0.1
-        )
-        idx.fit(train_list)
-        return idx
-
-    rep_idx, rep_build_time_s, _ = measure_memory_footprint(build_representative_vortex)
-    stats = rep_idx.get_stats()
-    # Structural index memory: VortexNodes (64B each) + candidate buckets (4 * sizeof(int) per leaf) + dataset points (N * dim * 4B)
-    vortex_struct_mb = (
-        stats.get("total_nodes", 0) * 64.0
-        + stats.get("approx_leaves", 0) * 4.0 * 4.0
-        + len(train_data) * dim * 4.0
-    ) / (1024.0 * 1024.0)
-    vortex_mem_mb = round(max(0.1, vortex_struct_mb), 2)
-    print(f"  VORTEX Indexing Time: {rep_build_time_s:.2f} s | Memory Footprint: {vortex_mem_mb:.2f} MB (Nodes: {stats.get('total_nodes', 0)})")
+    mid_idx = len(configs) // 2
+    rep_build_time_s = 0.0
+    vortex_mem_mb = 0.0
 
     sweep_results = []
-    for cfg in configs:
+    for i, cfg in enumerate(configs):
+        max_deg = cfg.get("max_degree", 24)
+        min_deg = min(cfg.get("min_degree", 8), max_deg)
+        k_pool = cfg.get("k_pool", 64)
         t0 = time.perf_counter()
         vortex = Vortex(
             max_depth=cfg["depth"],
             epsilon=cfg["epsilon"],
-            k_pool=32,
-            max_degree=16,
-            min_degree=8,
-            iters=4,
+            k_pool=k_pool,
+            max_degree=max_deg,
+            min_degree=min_deg,
+            iters=cfg.get("iters", 4),
             enable_coalescing=True,
             enable_buckets=True,
             enable_variance_split=True,
-            r_max=0.1
+            r_max=0.01,
         )
         vortex.fit(train_list)
         build_time_s = time.perf_counter() - t0
+        cfg_stats = vortex.get_stats()
+        cfg_mem_mb = round(
+            max(
+                0.1,
+                (
+                    cfg_stats.get("total_nodes", 0) * 64.0
+                    + cfg_stats.get("total_bucket_entries", cfg_stats.get("approx_leaves", 0) * 4.0) * 4.0
+                    + len(train_data) * dim * 4.0
+                ) / (1024.0 * 1024.0),
+            ),
+            2,
+        )
+        if i == mid_idx:
+            rep_build_time_s = build_time_s
+            vortex_mem_mb = cfg_mem_mb
+            print(f"  VORTEX Representative (depth={cfg['depth']}, k={k_pool}, deg={max_deg}) Indexing Time: {rep_build_time_s:.2f} s | Memory Footprint: {vortex_mem_mb:.2f} MB (Nodes: {cfg_stats.get('total_nodes', 0)})")
 
         t_q0 = time.perf_counter()
         preds = vortex.predict(query_list)
@@ -122,7 +116,7 @@ def benchmark_vortex(train_data, query_data, gt_indices, gt_distances, configs, 
             "algorithm": "VORTEX",
             "params": cfg,
             "build_time_s": build_time_s,
-            "mem_mb": vortex_mem_mb,
+            "mem_mb": cfg_mem_mb,
             "qps": metrics["qps"],
             "avg_latency_us": metrics["avg_latency_us"],
             "recall_at_1": metrics["recall_at_1"],
@@ -131,9 +125,9 @@ def benchmark_vortex(train_data, query_data, gt_indices, gt_distances, configs, 
         }
         sweep_results.append(entry)
         print(
-            f"  depth={cfg['depth']:2d}, eps={cfg['epsilon']:.2f} -> "
+            f"  depth={cfg['depth']:2d}, eps={cfg['epsilon']:.2f}, k={k_pool:3d}, deg={max_deg:2d} -> "
             f"Recall={metrics['recall_at_1']*100:5.1f}% | Prox={metrics['avg_proximity']*100:5.1f}% | "
-            f"QPS={metrics['qps']:9.1f}"
+            f"QPS={metrics['qps']:9.1f} | Nodes={cfg_stats.get('total_nodes', 0)}"
         )
 
     return sweep_results, rep_build_time_s, vortex_mem_mb
@@ -387,21 +381,20 @@ def run_synthetic_benchmark(quick=False, scale="10k", dims=(32, 64, 128), distri
     # Configurations
     if quick:
         vortex_configs = [
-            {"depth": 8,  "epsilon": 0.25},
-            {"depth": 14, "epsilon": 0.10},
-            {"depth": 20, "epsilon": 0.04},
+            {"depth": 8,  "epsilon": 0.25, "k_pool": 32,  "max_degree": 16, "min_degree": 8},
+            {"depth": 12, "epsilon": 0.15, "k_pool": 64,  "max_degree": 32, "min_degree": 8},
+            {"depth": 14, "epsilon": 0.08, "k_pool": 96,  "max_degree": 48, "min_degree": 16},
         ]
         flann_checks = [1, 8, 32, 128]
         vptree_leaves = [1, 10, 50, 200]
     else:
         vortex_configs = [
-            {"depth": 8,  "epsilon": 0.32},
-            {"depth": 16, "epsilon": 0.16},
-            {"depth": 24, "epsilon": 0.08},
-            {"depth": 32, "epsilon": 0.04},
-            {"depth": 32, "epsilon": 0.02},
-            {"depth": 40, "epsilon": 0.01},
-            {"depth": 40, "epsilon": 0.005},
+            {"depth": 8,  "epsilon": 0.30, "k_pool": 32,  "max_degree": 16, "min_degree": 8},
+            {"depth": 10, "epsilon": 0.20, "k_pool": 48,  "max_degree": 24, "min_degree": 8},
+            {"depth": 12, "epsilon": 0.12, "k_pool": 64,  "max_degree": 32, "min_degree": 8},
+            {"depth": 13, "epsilon": 0.08, "k_pool": 96,  "max_degree": 48, "min_degree": 16},
+            {"depth": 14, "epsilon": 0.04, "k_pool": 128, "max_degree": 64, "min_degree": 16},
+            {"depth": 15, "epsilon": 0.02, "k_pool": 128, "max_degree": 96, "min_degree": 32},
         ]
         flann_checks = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024]
         vptree_leaves = [1, 2, 5, 10, 25, 50, 100, 250, 500, 1000, 2000]
@@ -588,12 +581,13 @@ def replot_from_json(json_path="results/ann_synthetic_benchmark_results.json", f
 
             render_pareto_charts(vortex_res, kd_res, km_res, vp_res, dist, dim, 10000, fig_p)
 
-            indexing_times_by_alg["VORTEX"].append(vortex_res[0]["build_time_s"] if vortex_res else 0)
+            v_mid = vortex_res[len(vortex_res) // 2] if vortex_res else {}
+            indexing_times_by_alg["VORTEX"].append(v_mid.get("build_time_s", 0))
             indexing_times_by_alg["KD-Tree"].append(kd_res[0]["build_time_s"] if kd_res else 0)
             indexing_times_by_alg["KMeans-Tree"].append(km_res[0]["build_time_s"] if km_res else 0)
             indexing_times_by_alg["VP-Tree"].append(vp_res[0]["build_time_s"] if vp_res else 0)
 
-            memory_footprints_by_alg["VORTEX"].append(vortex_res[0]["mem_mb"] if vortex_res else 0)
+            memory_footprints_by_alg["VORTEX"].append(v_mid.get("mem_mb", 0))
             memory_footprints_by_alg["KD-Tree"].append(kd_res[0]["mem_mb"] if kd_res else 0)
             memory_footprints_by_alg["KMeans-Tree"].append(km_res[0]["mem_mb"] if km_res else 0)
             memory_footprints_by_alg["VP-Tree"].append(vp_res[0]["mem_mb"] if vp_res else 0)
