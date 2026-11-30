@@ -2,6 +2,7 @@
 #include "vortex/proximity_graph.hpp"
 #include "vortex/vortex.hpp"
 #include "vortex/flann_adapter.hpp"
+#include "vortex/hcnng_adapter.hpp"
 #include <iostream>
 #include <cassert>
 #include <random>
@@ -257,6 +258,121 @@ void test_vortex_auto_r_max_and_oob_coalescing() {
     std::cout << "[PASS] test_vortex_auto_r_max_and_oob_coalescing\n";
 }
 
+void test_hcnng_and_vortex_from_graph() {
+    auto pts = std::make_shared<Dataset>();
+    std::mt19937 rng(42);
+    std::uniform_real_distribution<float> dist(0.0f, 1.0f);
+    for (int i = 0; i < 64; ++i) {
+        Point p(8);
+        for (int j = 0; j < 8; ++j) p[j] = dist(rng);
+        pts->push_back(std::move(p));
+    }
+
+    HcnngIndex hcnng;
+    hcnng.build(pts, 16, 6, 3, 42);
+    const auto& h_stats = hcnng.get_stats();
+    assert(h_stats.num_points == 64);
+    assert(h_stats.num_edges > 0);
+
+    // 1. Build VORTEX reusing the HCNNG adjacency graph with auto r_max & enable_buckets=false
+    VortexParams vparams;
+    vparams.max_depth = 8;
+    vparams.epsilon = 0.1f;
+    vparams.r_max = -1.0f; // auto
+    vparams.enable_buckets = false;
+    vparams.enable_coalescing = true;
+    vparams.enable_anchor_pstar = false;
+
+    VortexIndex vtx;
+    vtx.build_from_graph(*pts, hcnng.get_adj(), vparams);
+    const auto& v_stats = vtx.get_stats();
+    assert(v_stats.total_nodes > 0);
+    assert(v_stats.total_bucket_entries == 0);
+    assert(v_stats.effective_r_max > 0.0f);
+
+    // 2. Query HCNNG seeded by VORTEX & random seed on exact point match
+    Point q = (*pts)[10];
+    int vtx_seed = vtx.query(q);
+    auto res_vtx = hcnng.search(q, 5, 32, vtx_seed);
+    auto res_rng = hcnng.search(q, 5, 32, -1);
+    assert(res_vtx.indices.size() == 5);
+    assert(res_rng.indices.size() == 5);
+    assert(res_vtx.dist_computations > 0 && res_vtx.dist_computations <= 32);
+    // Point 10 itself should be the exact nearest neighbor (first element)
+    assert(res_vtx.indices[0] == 10);
+
+    // 3. Save & reload graph via .ivecs cache format
+    const std::string tmp_graph_path = "/tmp/vortex_test_hcnng.ivecs";
+    assert(hcnng.save_graph(tmp_graph_path) == true);
+    HcnngIndex loaded_hcnng;
+    assert(loaded_hcnng.load_graph(pts, tmp_graph_path) == true);
+    assert(loaded_hcnng.get_stats().num_edges == h_stats.num_edges);
+    assert(loaded_hcnng.get_adj() == hcnng.get_adj());
+    auto res_loaded = loaded_hcnng.search(q, 5, 32, vtx_seed);
+    assert(res_loaded.indices == res_vtx.indices);
+    std::remove(tmp_graph_path.c_str());
+
+    std::cout << "[PASS] test_hcnng_and_vortex_from_graph\n";
+}
+
+void test_vortex_anchor_pstar() {
+    // Cluster in bottom-left corner + distant points in opposite corners so empty
+    // sub-boxes drift p_star away from the last non-empty ancestor anchor.
+    Dataset pts = {
+        {0.05f, 0.05f},
+        {0.15f, 0.15f},
+        {0.48f, 0.48f},
+        {0.90f, 0.90f},
+        {0.92f, 0.10f}
+    };
+    std::vector<std::vector<int>> adj = {
+        {1, 2},
+        {0, 2},
+        {0, 1, 3, 4},
+        {2, 4},
+        {2, 3}
+    };
+
+    VortexParams p_no_anchor;
+    p_no_anchor.epsilon = 1e-4f;
+    p_no_anchor.max_depth = 4;
+    p_no_anchor.max_degree = 4;
+    p_no_anchor.enable_coalescing = false;
+    p_no_anchor.enable_buckets = false;
+    p_no_anchor.enable_anchor_pstar = false;
+
+    VortexIndex idx_no_anchor;
+    idx_no_anchor.build_from_graph(pts, adj, p_no_anchor);
+    assert(idx_no_anchor.get_stats().total_bucket_entries == 0);
+
+    VortexParams p_anchor = p_no_anchor;
+    p_anchor.enable_anchor_pstar = true;
+    VortexIndex idx_anchor;
+    idx_anchor.build_from_graph(pts, adj, p_anchor);
+    const auto& st_anchor = idx_anchor.get_stats();
+    assert(st_anchor.total_bucket_entries > 0);
+    // When buckets=False and anchor != p_star, each distinct empty leaf adds 2 entries (0 if anchor == p_star)
+    assert(st_anchor.total_bucket_entries % 2 == 0);
+    assert(st_anchor.total_bucket_entries <= st_anchor.approx_leaves * 2);
+
+    // Every query should be at least as close under anchor_pstar as without it when p_star drifted
+    Point q_near_origin = {0.06f, 0.06f};
+    assert(idx_anchor.query(q_near_origin) == 0);
+    Point q_corner = {0.91f, 0.91f};
+    assert(idx_anchor.query(q_corner) == 3);
+
+    // With both enable_buckets=true and enable_anchor_pstar=true, queries remain accurate
+    VortexParams p_both = p_anchor;
+    p_both.enable_buckets = true;
+    VortexIndex idx_both;
+    idx_both.build_from_graph(pts, adj, p_both);
+    assert(idx_both.get_stats().total_bucket_entries >= st_anchor.total_bucket_entries);
+    assert(idx_both.query(q_near_origin) == 0);
+    assert(idx_both.query(q_corner) == 3);
+
+    std::cout << "[PASS] test_vortex_anchor_pstar\n";
+}
+
 int main() {
     std::cout << "Running VORTEX C++ unit tests...\n";
     test_hyperrectangle();
@@ -266,6 +382,8 @@ int main() {
     test_vortex_variance_split();
     test_vortex_empty_box_exact_and_bucket_decoupling();
     test_vortex_auto_r_max_and_oob_coalescing();
+    test_hcnng_and_vortex_from_graph();
+    test_vortex_anchor_pstar();
     test_flann_kd_tree();
     test_flann_kmeans_tree();
     std::cout << "All VORTEX C++ unit tests PASSED!\n";

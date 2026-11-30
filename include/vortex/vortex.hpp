@@ -22,6 +22,7 @@ struct VortexParams {
     bool enable_coalescing = true;    // Extension 2: bottom-up on-the-fly leaf coalescing
     bool enable_buckets = true;       // Extension 6: RNG-enriched candidate buckets
     bool enable_variance_split = true;// Extension 4: sample coordinate variance split selection
+    bool enable_anchor_pstar = true;  // Preserve last non-empty ancestor p* in empty boxes
 };
 
 struct VortexStats {
@@ -46,71 +47,26 @@ public:
 
     void build(const Dataset& points, const VortexParams& params = VortexParams()) {
         auto total_start = std::chrono::high_resolution_clock::now();
-        points_ = &points;
-        params_ = params;
-        assert(!points.empty());
-        dim_ = points[0].size();
-
-        // 1. Precompute squared L2 norms
-        norms_sq_.resize(points.size());
-        for (size_t i = 0; i < points.size(); ++i) {
-            norms_sq_[i] = norm_sq(points[i]);
-        }
-
-        // 2. Global bounding envelope Omega (Definition 1)
-        HyperRectangle data_bbox = HyperRectangle::compute_bounding_box(points);
-        bool in_unit_cube = true;
-        for (size_t j = 0; j < dim_; ++j) {
-            if (data_bbox.min_bound[j] < 0.0f || data_bbox.max_bound[j] > 1.0f) {
-                in_unit_cube = false;
-                break;
-            }
-        }
-        if (in_unit_cube) {
-            global_box_ = HyperRectangle(Point(dim_, 0.0f), Point(dim_, 1.0f));
-        } else {
-            // Expand bounding box by 5% margin to enclose boundary queries
-            Point min_b(dim_), max_b(dim_);
-            for (size_t j = 0; j < dim_; ++j) {
-                float span = data_bbox.max_bound[j] - data_bbox.min_bound[j];
-                min_b[j] = data_bbox.min_bound[j] - 0.05f * span;
-                max_b[j] = data_bbox.max_bound[j] + 0.05f * span;
-            }
-            global_box_ = HyperRectangle(std::move(min_b), std::move(max_b));
-        }
-
-        float delta_0 = global_box_.diameter();
-        tau_safe_ = 1e-6f * delta_0;
+        prepare_setup(points, params);
 
         // 3. Precompute Proximity Graph Oracle via NN-Descent + RNG Pruning (Section 5.1)
         graph_.build(points, params_.k_pool, params_.max_degree, params_.min_degree, params_.nndescent_iters);
         stats_.graph_build_time_ms = graph_.build_time_ms;
 
-        // Resolve effective r_max (0.0 = disabled, < 0.0 = auto: nn_mean + 4 * nn_std)
-        if (params_.r_max < 0.0f) {
-            effective_r_max_ = graph_.nn_mean + 4.0f * graph_.nn_std;
-        } else {
-            effective_r_max_ = params_.r_max;
-        }
-        stats_.effective_r_max = effective_r_max_;
+        build_tree_from_loaded_graph(total_start);
+    }
 
-        // 4. Recursive VORTEX Tree Partitioning
-        auto tree_start = std::chrono::high_resolution_clock::now();
-        std::vector<int> initial_pin(points.size());
-        std::iota(initial_pin.begin(), initial_pin.end(), 0);
+    void build_from_graph(const Dataset& points,
+                          const std::vector<std::vector<int>>& external_adj,
+                          const VortexParams& params = VortexParams()) {
+        auto total_start = std::chrono::high_resolution_clock::now();
+        prepare_setup(points, params);
 
-        root_ = build_node(global_box_, initial_pin, 0, 0);
+        // 3. Reuse external proximity graph (e.g. HCNNG) instead of running NN-Descent
+        graph_.load_external(points, external_adj, params_.r_max < 0.0f);
+        stats_.graph_build_time_ms = graph_.build_time_ms;
 
-        auto tree_end = std::chrono::high_resolution_clock::now();
-        stats_.tree_build_time_ms = std::chrono::duration<double, std::milli>(tree_end - tree_start).count();
-        stats_.total_build_time_ms = std::chrono::duration<double, std::milli>(tree_end - total_start).count();
-
-        collect_stats();
-
-        // 5. Free proximity graph and norm cache from RAM (Section 6.3)
-        graph_.clear();
-        norms_sq_.clear();
-        norms_sq_.shrink_to_fit();
+        build_tree_from_loaded_graph(total_start);
     }
 
     // Algorithm 2: Strict O(h) non-backtracking descending search with candidate bucket refinement
@@ -168,6 +124,72 @@ private:
     float tau_safe_ = 1e-6f;
     float effective_r_max_ = 0.0f;
 
+    void prepare_setup(const Dataset& points, const VortexParams& params) {
+        points_ = &points;
+        params_ = params;
+        assert(!points.empty());
+        dim_ = points[0].size();
+
+        // 1. Precompute squared L2 norms
+        norms_sq_.resize(points.size());
+        for (size_t i = 0; i < points.size(); ++i) {
+            norms_sq_[i] = norm_sq(points[i]);
+        }
+
+        // 2. Global bounding envelope Omega (Definition 1)
+        HyperRectangle data_bbox = HyperRectangle::compute_bounding_box(points);
+        bool in_unit_cube = true;
+        for (size_t j = 0; j < dim_; ++j) {
+            if (data_bbox.min_bound[j] < 0.0f || data_bbox.max_bound[j] > 1.0f) {
+                in_unit_cube = false;
+                break;
+            }
+        }
+        if (in_unit_cube) {
+            global_box_ = HyperRectangle(Point(dim_, 0.0f), Point(dim_, 1.0f));
+        } else {
+            // Expand bounding box by 5% margin to enclose boundary queries
+            Point min_b(dim_), max_b(dim_);
+            for (size_t j = 0; j < dim_; ++j) {
+                float span = data_bbox.max_bound[j] - data_bbox.min_bound[j];
+                min_b[j] = data_bbox.min_bound[j] - 0.05f * span;
+                max_b[j] = data_bbox.max_bound[j] + 0.05f * span;
+            }
+            global_box_ = HyperRectangle(std::move(min_b), std::move(max_b));
+        }
+
+        float delta_0 = global_box_.diameter();
+        tau_safe_ = 1e-6f * delta_0;
+    }
+
+    void build_tree_from_loaded_graph(std::chrono::high_resolution_clock::time_point total_start) {
+        // Resolve effective r_max (0.0 = disabled, < 0.0 = auto: nn_mean + 4 * nn_std)
+        if (params_.r_max < 0.0f) {
+            effective_r_max_ = graph_.nn_mean + 4.0f * graph_.nn_std;
+        } else {
+            effective_r_max_ = params_.r_max;
+        }
+        stats_.effective_r_max = effective_r_max_;
+
+        // 4. Recursive VORTEX Tree Partitioning
+        auto tree_start = std::chrono::high_resolution_clock::now();
+        std::vector<int> initial_pin(points_->size());
+        std::iota(initial_pin.begin(), initial_pin.end(), 0);
+
+        root_ = build_node(global_box_, initial_pin, 0, 0, 0);
+
+        auto tree_end = std::chrono::high_resolution_clock::now();
+        stats_.tree_build_time_ms = std::chrono::duration<double, std::milli>(tree_end - tree_start).count();
+        stats_.total_build_time_ms = std::chrono::duration<double, std::milli>(tree_end - total_start).count();
+
+        collect_stats();
+
+        // 5. Free proximity graph and norm cache from RAM (Section 6.3)
+        graph_.clear();
+        norms_sq_.clear();
+        norms_sq_.shrink_to_fit();
+    }
+
     int find_closest_graph_site(const Point& target, int start_idx, size_t ef = 16) const {
         size_t n = points_->size();
         int best_idx = start_idx;
@@ -206,19 +228,31 @@ private:
         return best_idx;
     }
 
-    std::vector<int> build_candidate_bucket(const HyperRectangle& box, int p_star, const std::vector<int>& active_cands) const {
+    std::vector<int> build_candidate_bucket(const HyperRectangle& box,
+                                            int p_star,
+                                            int anchor_pstar,
+                                            bool has_distinct_anchor,
+                                            const std::vector<int>& active_cands) const {
         if (!params_.enable_buckets) {
+            if (has_distinct_anchor) {
+                return {p_star, anchor_pstar};
+            }
             return {};
         }
         std::vector<int> bucket = {p_star};
-        float d_max_pstar = box.dist_max((*points_)[p_star]);
+        float d_max_bound = box.dist_max((*points_)[p_star]);
+        if (has_distinct_anchor) {
+            bucket.push_back(anchor_pstar);
+            d_max_bound = std::min(d_max_bound, box.dist_max((*points_)[anchor_pstar]));
+        }
 
+        const size_t max_bucket_size = std::max<size_t>(params_.max_degree + 1, bucket.size());
         for (int nb : active_cands) {
-            if (nb == p_star) continue;
+            if (nb == p_star || (has_distinct_anchor && nb == anchor_pstar)) continue;
             float d_min_nb = box.dist_min((*points_)[nb]);
-            if (d_min_nb <= d_max_pstar) {
+            if (d_min_nb <= d_max_bound) {
                 bucket.push_back(nb);
-                if (bucket.size() > params_.max_degree + 1) break;
+                if (bucket.size() > max_bucket_size) break;
             }
         }
         return bucket;
@@ -227,12 +261,14 @@ private:
     std::unique_ptr<VortexNode> build_node(const HyperRectangle& box,
                                            const std::vector<int>& pin,
                                            int inherited_pstar,
+                                           int anchor_pstar,
                                            size_t depth) {
         auto node = std::make_unique<VortexNode>();
         Point c_R = box.centroid();
 
-        // 1. Identify representative candidate p*
+        // 1. Identify representative candidate p* and data-anchored ancestor p*
         int p_star = inherited_pstar;
+        int next_anchor = anchor_pstar;
         if (!pin.empty()) {
             float min_dist_c = std::numeric_limits<float>::infinity();
             for (int idx : pin) {
@@ -242,12 +278,15 @@ private:
                     p_star = idx;
                 }
             }
+            next_anchor = p_star;
         } else {
             // For empty box (|Pin| == 0), refine p* using graph oracle (Section 5.1):
             // greedy local walk on graph to find closest candidate to centroid c_R
             p_star = find_closest_graph_site(c_R, p_star);
         }
         node->representative_idx = p_star;
+        const bool has_distinct_anchor =
+            params_.enable_anchor_pstar && pin.empty() && (next_anchor >= 0) && (next_anchor != p_star);
 
         // 2. Active competitor list from proximity graph oracle N_G(p*) (Section 5.1)
         const std::vector<int>& pcand = graph_.adj[p_star];
@@ -260,9 +299,18 @@ private:
             }
             if (d_min_local > effective_r_max_) {
                 node->leaf_type = LeafType::OUT_OF_BOUNDS;
-                node->candidate_bucket = {p_star};
-                for (int nb : pcand) {
-                    if (nb != p_star) node->candidate_bucket.push_back(nb);
+                if (params_.enable_buckets) {
+                    node->candidate_bucket = {p_star};
+                    if (has_distinct_anchor) {
+                        node->candidate_bucket.push_back(next_anchor);
+                    }
+                    for (int nb : pcand) {
+                        if (nb != p_star && (!has_distinct_anchor || nb != next_anchor)) {
+                            node->candidate_bucket.push_back(nb);
+                        }
+                    }
+                } else if (has_distinct_anchor) {
+                    node->candidate_bucket = {p_star, next_anchor};
                 }
                 stats_.out_of_bounds_leaves++;
                 return node;
@@ -280,6 +328,11 @@ private:
                 if (box.dist_sq_min((*points_)[pj_idx]) <= d_max_sq_star) {
                     any_competitor_survives = true;
                     break;
+                }
+            }
+            if (!any_competitor_survives && has_distinct_anchor) {
+                if (box.dist_sq_min((*points_)[next_anchor]) <= d_max_sq_star) {
+                    any_competitor_survives = true;
                 }
             }
             if (!any_competitor_survives) {
@@ -302,6 +355,12 @@ private:
                     break;
                 }
             }
+            if (contained && has_distinct_anchor) {
+                if (!is_box_contained_in_halfspace(box, pt_star, (*points_)[next_anchor],
+                                                   norm_sq_star, norms_sq_[next_anchor])) {
+                    contained = false;
+                }
+            }
 
             if (contained) {
                 node->leaf_type = LeafType::EXACT;
@@ -319,7 +378,7 @@ private:
 
         if (diam_box <= stop_thresh || depth >= params_.max_depth) {
             node->leaf_type = LeafType::APPROXIMATE;
-            node->candidate_bucket = build_candidate_bucket(box, p_star, pcand);
+            node->candidate_bucket = build_candidate_bucket(box, p_star, next_anchor, has_distinct_anchor, pcand);
             stats_.approx_leaves++;
             return node;
         }
@@ -476,8 +535,8 @@ private:
             }
         }
 
-        node->left = build_node(left_box, pin_left, p_star, depth + 1);
-        node->right = build_node(right_box, pin_right, p_star, depth + 1);
+        node->left = build_node(left_box, pin_left, p_star, next_anchor, depth + 1);
+        node->right = build_node(right_box, pin_right, p_star, next_anchor, depth + 1);
 
         // 7. Extension 2: Bottom-Up Leaf Coalescing (Simultaneous Post-Order Collapse)
         if (params_.enable_coalescing && node->left->is_leaf() && node->right->is_leaf()) {
@@ -498,7 +557,7 @@ private:
                         merged.push_back(id);
                     }
                 }
-                if (merged.size() > params_.max_degree + 1) {
+                if (params_.enable_buckets && merged.size() > params_.max_degree + 1) {
                     merged.resize(params_.max_degree + 1);
                 }
                 node->candidate_bucket = std::move(merged);

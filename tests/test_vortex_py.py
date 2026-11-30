@@ -101,6 +101,57 @@ class TestVortexPython(unittest.TestCase):
         with self.assertRaises(ValueError):
             vortex.Vortex(r_max="invalid")
 
+    def test_shared_dataset_numpy_buffer_and_hcnng_seeders(self):
+        import numpy as np
+        rng = np.random.default_rng(7)
+        X = rng.uniform(0.0, 1.0, size=(80, 16)).astype(np.float32)
+        Q = X[:10].copy()
+
+        shared = vortex.SharedDataset(X)
+
+        hcnng = vortex.HcnngGraph(min_cluster_size=20, num_trees=6, seed=42).fit(shared)
+        h_stats = hcnng.get_stats()
+        self.assertEqual(h_stats["num_points"], 80)
+        self.assertEqual(h_stats["dim"], 16)
+        self.assertGreater(h_stats["num_edges"], 0)
+
+        kdt = vortex.FlannKDTree(num_trees=4).fit(shared)
+        vtx_shared = vortex.Vortex(
+            max_depth=8, epsilon=0.1, r_max="auto", enable_buckets=False, enable_anchor_pstar=False
+        ).fit_from_hcnng(shared, hcnng)
+        vtx_nnd = vortex.Vortex(
+            max_depth=8, epsilon=0.1, r_max="auto", enable_buckets=False, enable_anchor_pstar=False,
+            k_pool=16, max_degree=12
+        ).fit(X)
+
+        self.assertEqual(vtx_shared.get_stats()["total_bucket_entries"], 0)
+        self.assertGreater(vtx_shared.get_stats()["effective_r_max"], 0.0)
+
+        preds_rng, evals_rng, _, _ = hcnng.predict_rng(Q, k=5, T=40)
+        preds_kdt, evals_kdt, _, _ = hcnng.predict_kdt(Q, kdt, checks=4, k=5, T=40)
+        preds_vtx1, evals_vtx1, _, _ = hcnng.predict_vtx(Q, vtx_shared, k=5, T=40)
+        preds_vtx2, evals_vtx2, _, _ = hcnng.predict_vtx(Q, vtx_nnd, k=5, T=40)
+
+        for idx, (pr, pk, pv1, pv2) in enumerate(zip(preds_rng, preds_kdt, preds_vtx1, preds_vtx2)):
+            self.assertEqual(len(pr), 5)
+            self.assertEqual(len(pk), 5)
+            self.assertEqual(pv1[0], idx)
+            self.assertEqual(pv2[0], idx)
+        self.assertGreater(evals_rng, 0)
+        self.assertGreater(evals_kdt, 0)
+        self.assertGreater(evals_vtx1, 0)
+        self.assertGreater(evals_vtx2, 0)
+
+        # Verify save & load graph cache preserves stats and search predictions
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmpdir:
+            gpath = Path(tmpdir) / "test_hcnng.ivecs"
+            hcnng.save(gpath)
+            hcnng_loaded = vortex.HcnngGraph().load(shared, gpath)
+            self.assertEqual(hcnng_loaded.get_stats()["num_edges"], h_stats["num_edges"])
+            preds_loaded, _, _, _ = hcnng_loaded.predict_vtx(Q, vtx_shared, k=5, T=40)
+            self.assertEqual(preds_loaded, preds_vtx1)
+
     def test_vortex_variance_split(self):
         stretched = [
             [0.1, 0.5],
@@ -142,6 +193,41 @@ class TestVortexPython(unittest.TestCase):
             self.assertEqual(len(p), 2)
             self.assertTrue(0.0 <= p[0] <= 1.0)
             self.assertTrue(0.0 <= p[1] <= 1.0)
+
+    def test_vortex_anchor_pstar_option(self):
+        import numpy as np
+        pts = np.array([
+            [0.05, 0.05],
+            [0.15, 0.15],
+            [0.48, 0.48],
+            [0.90, 0.90],
+            [0.92, 0.10],
+        ], dtype=np.float32)
+
+        t_default = vortex.Vortex(
+            epsilon=1e-4, max_depth=4, k_pool=4, max_degree=4, min_degree=2,
+            enable_coalescing=False, enable_buckets=False
+        )
+        self.assertTrue(t_default.enable_anchor_pstar)
+        t_default.fit(pts)
+
+        t_off = vortex.Vortex(
+            epsilon=1e-4, max_depth=4, k_pool=4, max_degree=4, min_degree=2,
+            enable_coalescing=False, enable_buckets=False, enable_anchor_pstar=False
+        )
+        t_off.fit(pts)
+        self.assertEqual(t_off.get_stats()["total_bucket_entries"], 0)
+        self.assertGreaterEqual(t_default.get_stats()["total_bucket_entries"], 0)
+        self.assertEqual(t_default.query([0.06, 0.06]), 0)
+        self.assertEqual(t_default.query([0.91, 0.91]), 3)
+
+        t_both = vortex.Vortex(
+            epsilon=1e-4, max_depth=4, k_pool=4, max_degree=4, min_degree=2,
+            enable_coalescing=False, enable_buckets=True, enable_anchor_pstar=True
+        )
+        t_both.fit(pts)
+        self.assertEqual(t_both.query([0.06, 0.06]), 0)
+        self.assertEqual(t_both.query([0.91, 0.91]), 3)
 
 
 if __name__ == "__main__":

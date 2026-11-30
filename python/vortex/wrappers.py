@@ -43,6 +43,9 @@ class Vortex:
         RNG-enriched multi-representative candidate buckets at approximate leaves (Extension 6).
     enable_variance_split : bool, default=True
         Subspace coordinate variance split selection to maximize information gain (Extension 4).
+    enable_anchor_pstar : bool, default=True
+        Preserve the deepest non-empty ancestor representative (anchor p*) alongside the refined
+        empty-box p* when they differ.
     """
 
     @staticmethod
@@ -68,7 +71,8 @@ class Vortex:
                  iters=6,
                  enable_coalescing=True,
                  enable_buckets=True,
-                 enable_variance_split=True):
+                 enable_variance_split=True,
+                 enable_anchor_pstar=True):
         self.epsilon = float(epsilon)
         self.r_max = r_max
         self._r_max_cpp = self._parse_r_max(r_max)
@@ -80,6 +84,7 @@ class Vortex:
         self.enable_coalescing = bool(enable_coalescing)
         self.enable_buckets = bool(enable_buckets)
         self.enable_variance_split = bool(enable_variance_split)
+        self.enable_anchor_pstar = bool(enable_anchor_pstar)
 
         self._handle = _vortex.vortex_create()
         self.stats = {}
@@ -93,14 +98,33 @@ class Vortex:
         X : list of lists of floats or 2D array
             Dataset of training points.
         """
+        src = X._handle if isinstance(X, SharedDataset) else X
         self.stats = _vortex.vortex_fit(
-            self._handle, X,
+            self._handle, src,
             self.epsilon, self._r_max_cpp,
             self.max_depth, self.k_pool, self.max_degree, self.min_degree,
             self.iters,
             int(self.enable_coalescing),
             int(self.enable_buckets),
-            int(self.enable_variance_split)
+            int(self.enable_variance_split),
+            int(self.enable_anchor_pstar)
+        )
+        return self
+
+    def fit_from_hcnng(self, X, hcnng_graph):
+        """
+        Build the VORTEX index reusing an already-built HcnngGraph adjacency list
+        (skipping NN-Descent graph construction).
+        """
+        src = X._handle if isinstance(X, SharedDataset) else X
+        self.stats = _vortex.vortex_fit_from_hcnng(
+            self._handle, src, hcnng_graph._handle,
+            self.epsilon, self._r_max_cpp,
+            self.max_depth,
+            int(self.enable_coalescing),
+            int(self.enable_buckets),
+            int(self.enable_variance_split),
+            int(self.enable_anchor_pstar)
         )
         return self
 
@@ -140,7 +164,8 @@ class FlannKDTree:
 
     def fit(self, X):
         """Build FLANN KD-Tree index on dataset X."""
-        self.build_time_ms = _vortex.flann_fit(self._handle, X, self.num_trees)
+        src = X._handle if isinstance(X, SharedDataset) else X
+        self.build_time_ms = _vortex.flann_fit(self._handle, src, self.num_trees)
         return self
 
     def query(self, q, checks=32, eps=0.0):
@@ -181,8 +206,9 @@ class FlannKMeansTree:
 
     def fit(self, X):
         """Build FLANN KMeans-Tree index on dataset X."""
+        src = X._handle if isinstance(X, SharedDataset) else X
         self.build_time_ms = _vortex.flann_kmeans_fit(
-            self._handle, X, self.branching, self.iterations, self.cb_index
+            self._handle, src, self.branching, self.iterations, self.cb_index
         )
         return self
 
@@ -201,5 +227,72 @@ class FlannKMeansTree:
             "iterations": self.iterations,
             "cb_index": self.cb_index
         }
+
+
+class SharedDataset:
+    """
+    C++-owned shared dataset capsule (std::shared_ptr<const Dataset>) allowing
+    HcnngGraph, Vortex, and FlannKDTree to share one copy of large datasets in RAM.
+    """
+
+    def __init__(self, X):
+        self._handle = _vortex.dataset_create(X)
+
+
+class HcnngGraph:
+    """
+    Faithful C++ wrapper for HCNNG (Hierarchical Clustering-based Nearest Neighbor Graphs)
+    supporting interchangeable entry-point seeders:
+    - HCNNG_RNG: random initial vertex
+    - HCNNG_KDT: FlannKDTree initial vertex
+    - HCNNG_VTX: Vortex shallow tree initial vertex
+    """
+
+    def __init__(self, min_cluster_size=1000, num_trees=20, max_mst_degree=3, seed=42):
+        self.min_cluster_size = int(min_cluster_size)
+        self.num_trees = int(num_trees)
+        self.max_mst_degree = int(max_mst_degree)
+        self.seed = int(seed)
+        self._handle = _vortex.hcnng_create()
+        self.stats = {}
+
+    def fit(self, X):
+        """Build HCNNG graph on dataset X (list, NumPy array, or SharedDataset)."""
+        src = X._handle if isinstance(X, SharedDataset) else X
+        self.stats = _vortex.hcnng_fit(
+            self._handle,
+            src,
+            self.min_cluster_size,
+            self.num_trees,
+            self.max_mst_degree,
+            self.seed,
+        )
+        return self
+
+    def predict_rng(self, queries, k=100, T=300, seed=1337):
+        """Run HCNNG search with random seed (HCNNG_RNG). Returns (preds, avg_dist_comps, seed_ms, total_ms)."""
+        return _vortex.hcnng_predict_rng(self._handle, queries, int(k), int(T), int(seed))
+
+    def predict_kdt(self, queries, kdt_index, checks=10, k=100, T=300):
+        """Run HCNNG search with FlannKDTree seed (HCNNG_KDT). Returns (preds, avg_dist_comps, seed_ms, total_ms)."""
+        return _vortex.hcnng_predict_kdt(self._handle, queries, kdt_index._handle, int(checks), int(k), int(T))
+
+    def predict_vtx(self, queries, vortex_index, k=100, T=300):
+        """Run HCNNG search with Vortex seed (HCNNG_VTX). Returns (preds, avg_dist_comps, seed_ms, total_ms)."""
+        return _vortex.hcnng_predict_vtx(self._handle, queries, vortex_index._handle, int(k), int(T))
+
+    def save(self, path):
+        """Persist HCNNG adjacency graph in upstream binary .ivecs format."""
+        _vortex.hcnng_save(self._handle, str(path))
+
+    def load(self, X, path):
+        """Load prebuilt HCNNG adjacency graph from binary .ivecs file."""
+        src = X._handle if isinstance(X, SharedDataset) else X
+        self.stats = _vortex.hcnng_load(self._handle, src, str(path))
+        return self
+
+    def get_stats(self):
+        return self.stats
+
 
 

@@ -1,6 +1,7 @@
 build/
 results/
 data/
+third_party/
 __pycache__/
 *.o
 *.so

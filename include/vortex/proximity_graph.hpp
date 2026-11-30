@@ -35,6 +35,52 @@ public:
         nn_std = 0.0f;
     }
 
+    void load_external(const Dataset& points,
+                       const std::vector<std::vector<int>>& external_adj,
+                       bool compute_nn_stats = false) {
+        auto start = std::chrono::high_resolution_clock::now();
+        size_t n = points.size();
+        assert(external_adj.size() == n);
+        adj = external_adj;
+        nn_mean = 0.0f;
+        nn_std = 0.0f;
+
+        if (compute_nn_stats && n > 0) {
+            std::vector<double> min_dists;
+            min_dists.reserve(n);
+            double sum_d = 0.0;
+            for (size_t i = 0; i < n; ++i) {
+                if (adj[i].empty()) continue;
+                float best_sq = std::numeric_limits<float>::infinity();
+                for (int nb : adj[i]) {
+                    if (nb == static_cast<int>(i) || nb < 0 || static_cast<size_t>(nb) >= n) continue;
+                    float d2 = dist_sq(points[i], points[nb]);
+                    if (d2 < best_sq) {
+                        best_sq = d2;
+                    }
+                }
+                if (std::isfinite(best_sq)) {
+                    double d = std::sqrt(static_cast<double>(best_sq));
+                    min_dists.push_back(d);
+                    sum_d += d;
+                }
+            }
+            if (!min_dists.empty()) {
+                double mean_d = sum_d / static_cast<double>(min_dists.size());
+                double sum_sq = 0.0;
+                for (double d : min_dists) {
+                    double diff = d - mean_d;
+                    sum_sq += diff * diff;
+                }
+                nn_mean = static_cast<float>(mean_d);
+                nn_std = static_cast<float>(std::sqrt(sum_sq / static_cast<double>(min_dists.size())));
+            }
+        }
+
+        auto end = std::chrono::high_resolution_clock::now();
+        build_time_ms = std::chrono::duration<double, std::milli>(end - start).count();
+    }
+
     void build(const Dataset& points,
                size_t k_pool = 64,
                size_t max_degree = 24,

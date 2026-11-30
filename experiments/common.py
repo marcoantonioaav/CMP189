@@ -163,6 +163,83 @@ def save_json(data, filepath):
         json.dump(data, f, indent=2, cls=NumpyEncoder)
 
 
+def _format_subscript_mathtext(text):
+    """Converts tokens like HCNNG_VTX into Matplotlib mathtext HCNNG$_{\\mathrm{VTX}}$."""
+    import re
+    return re.sub(r"([A-Za-z0-9]+)_([A-Za-z0-9]+)", r"\1$_{\\mathrm{\2}}$", text)
+
+
+def _draw_text_with_subscripts(ctx, text, x, y, font_size, measure_only=False):
+    """Draws text on a Cairo context, rendering tokens like A_B with B as a subscript. Returns total advance width."""
+    import re
+    pattern = re.compile(r"([A-Za-z0-9]+)_([A-Za-z0-9]+)")
+    pos = 0
+    cursor_x = x
+    sub_size = max(8.0, font_size * 0.72)
+    sub_offset_y = font_size * 0.26
+
+    for m in pattern.finditer(text):
+        if m.start() > pos:
+            prefix = text[pos:m.start()]
+            ctx.set_font_size(font_size)
+            if not measure_only:
+                ctx.move_to(cursor_x, y)
+                ctx.show_text(prefix)
+            cursor_x += ctx.text_extents(prefix).x_advance
+
+        base, sub = m.group(1), m.group(2)
+        ctx.set_font_size(font_size)
+        if not measure_only:
+            ctx.move_to(cursor_x, y)
+            ctx.show_text(base)
+        cursor_x += ctx.text_extents(base).x_advance
+
+        ctx.set_font_size(sub_size)
+        if not measure_only:
+            ctx.move_to(cursor_x, y + sub_offset_y)
+            ctx.show_text(sub)
+        cursor_x += ctx.text_extents(sub).x_advance
+        pos = m.end()
+
+    if pos < len(text):
+        tail = text[pos:]
+        ctx.set_font_size(font_size)
+        if not measure_only:
+            ctx.move_to(cursor_x, y)
+            ctx.show_text(tail)
+        cursor_x += ctx.text_extents(tail).x_advance
+
+    ctx.set_font_size(font_size)
+    return cursor_x - x
+
+
+def _nice_tick_values(min_val, max_val, target_ticks=6):
+    """Generates human-friendly rounded tick values strictly within [min_val, max_val]."""
+    span = max_val - min_val
+    if span <= 0:
+        return [min_val]
+    raw_step = span / max(1, target_ticks - 1)
+    mag = 10 ** math.floor(math.log10(raw_step))
+    norm = raw_step / mag
+    if norm <= 1.0:
+        step = 1.0 * mag
+    elif norm <= 2.0:
+        step = 2.0 * mag
+    elif norm <= 2.5:
+        step = 2.5 * mag
+    elif norm <= 5.0:
+        step = 5.0 * mag
+    else:
+        step = 10.0 * mag
+
+    start_k = math.ceil((min_val - 1e-9 * span) / step)
+    end_k = math.floor((max_val + 1e-9 * span) / step)
+    ticks = [k * step for k in range(start_k, end_k + 1)]
+    if len(ticks) < 2:
+        ticks = [min_val + i * span / max(1, target_ticks - 1) for i in range(target_ticks)]
+    return ticks
+
+
 def render_chart(
     series_list,
     title,
@@ -172,8 +249,15 @@ def render_chart(
     width=900,
     height=600,
     log_x=False,
+    log_y=False,
     x_limits=None,
     y_limits=None,
+    x_is_percent=None,
+    y_is_percent=None,
+    title_font_size=18,
+    label_font_size=14,
+    tick_font_size=12,
+    legend_font_size=13,
     legend_loc="auto"
 ):
     """
@@ -196,7 +280,7 @@ def render_chart(
     for s in series_list:
         for pt in s["points"]:
             x, y = pt[0], pt[1]
-            if log_x and x <= 0:
+            if (log_x and x <= 0) or (log_y and y <= 0):
                 continue
             all_x.append(x)
             all_y.append(y)
@@ -224,23 +308,75 @@ def render_chart(
     else:
         min_y = min(all_y)
         max_y = max(all_y)
-        padding_y = (max_y - min_y) * 0.08 if max_y > min_y else 0.05
-        min_y = max(0.0, min_y - padding_y)
-        max_y = min(1.05, max_y + padding_y) if max_y <= 1.0 else max_y + padding_y
+        if log_y:
+            min_y = min_y * 0.85
+            max_y = max_y * 1.15
+        else:
+            padding_y = (max_y - min_y) * 0.08 if max_y > min_y else 0.05
+            min_y = max(0.0, min_y - padding_y)
+            max_y = min(1.05, max_y + padding_y) if max_y <= 1.0 else max_y + padding_y
 
-    # Setup Cairo surface
-    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, width, height)
+    if x_is_percent is None:
+        x_is_percent = False
+    if y_is_percent is None:
+        y_is_percent = (not log_y and max_y <= 1.05 and min_y >= 0.0)
+
+    # Setup Cairo surface (vector PDF when output_path ends with .pdf, otherwise PNG)
+    is_pdf = str(output_path).lower().endswith(".pdf")
+    if is_pdf:
+        surface = cairo.PDFSurface(str(output_path), width, height)
+    else:
+        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, width, height)
     ctx = cairo.Context(surface)
 
     # Background
     ctx.set_source_rgb(0.98, 0.98, 0.99)
     ctx.paint()
 
-    # Margins
-    margin_left = 100
-    margin_right = 50
-    margin_top = 80
-    margin_bottom = 80
+    # Dynamic margins scaled for enlarged tick/axis/title fonts
+    ctx.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+    ctx.set_font_size(tick_font_size)
+
+    def format_axis_val(val, is_percent, span_max):
+        if is_percent:
+            return f"{val * 100:.0f}%"
+        return f"{val:,.0f}" if span_max >= 100 else f"{val:.2f}"
+
+    # Compute tick lists ahead of margins so left margin accounts for Y-tick text width
+    superscripts = {"0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹", "-": "⁻"}
+
+    if log_y:
+        start_y_exp = int(math.floor(math.log10(max(1e-6, min_y))))
+        end_y_exp = int(math.ceil(math.log10(max(1e-5, max_y))))
+        y_ticks = []
+        decade_span = math.log10(max(1e-6, max_y)) - math.log10(max(1e-6, min_y))
+        if decade_span >= 1.8:
+            for exp in range(start_y_exp, end_y_exp + 1):
+                yv = 10 ** exp
+                if min_y * 0.99 <= yv <= max_y * 1.01:
+                    sup = "".join(superscripts.get(c, c) for c in str(exp))
+                    y_ticks.append((yv, f"10{sup}"))
+        else:
+            for exp in range(start_y_exp, end_y_exp + 1):
+                for m in [1, 1.5, 2, 3, 4, 5, 7, 8]:
+                    yv = m * (10 ** exp)
+                    if min_y * 0.999 <= yv <= max_y * 1.001:
+                        y_ticks.append((yv, format_axis_val(yv, False, max_y)))
+    elif y_is_percent:
+        n_y_ticks = 5
+        y_ticks = []
+        for i in range(n_y_ticks + 1):
+            yv = min_y + i * (max_y - min_y) / n_y_ticks
+            y_ticks.append((yv, f"{yv * 100:.0f}%"))
+    else:
+        raw_y_ticks = _nice_tick_values(min_y, max_y, target_ticks=6)
+        y_ticks = [(yv, format_axis_val(yv, False, max_y)) for yv in raw_y_ticks]
+
+    max_y_tick_w = max((ctx.text_extents(lbl).width for _, lbl in y_ticks), default=40.0)
+    margin_left = max(100, int(math.ceil(max_y_tick_w + label_font_size * 2.1 + 26)))
+    margin_right = 45
+    margin_top = max(80, int(math.ceil(title_font_size * 3.1 + 18)))
+    margin_bottom = max(80, int(math.ceil(tick_font_size * 1.6 + label_font_size * 1.8 + 26)))
     plot_w = width - margin_left - margin_right
     plot_h = height - margin_top - margin_bottom
 
@@ -261,37 +397,48 @@ def render_chart(
         return margin_left + ratio * plot_w
 
     def transform_y(val):
-        ratio = (val - min_y) / (max_y - min_y + 1e-9)
+        if log_y:
+            lv = math.log10(max(1e-6, val))
+            lmin = math.log10(max(1e-6, min_y))
+            lmax = math.log10(max(1e-6, max_y))
+            ratio = (lv - lmin) / (lmax - lmin + 1e-9)
+        else:
+            ratio = (val - min_y) / (max_y - min_y + 1e-9)
         return margin_top + plot_h - ratio * plot_h
 
     # Gridlines and Ticks
     ctx.set_line_width(1.0)
     ctx.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
-    ctx.set_font_size(12)
+    ctx.set_font_size(tick_font_size)
 
-    # Y gridlines (clean integer % intervals)
-    if max_y <= 1.05 and min_y >= 0.0:
-        n_y_ticks = 5
-    else:
-        n_y_ticks = 6
+    if log_y:
+        start_y_exp = int(math.floor(math.log10(max(1e-6, min_y))))
+        end_y_exp = int(math.ceil(math.log10(max(1e-5, max_y))))
+        ctx.set_line_width(0.6)
+        for exp in range(start_y_exp, end_y_exp + 1):
+            for sub in [2, 3, 4, 5, 6, 7, 8, 9]:
+                y_val = sub * (10 ** exp)
+                if min_y <= y_val <= max_y:
+                    py = transform_y(y_val)
+                    ctx.set_source_rgba(0.92, 0.94, 0.96, 0.6)
+                    ctx.move_to(margin_left, py)
+                    ctx.line_to(margin_left + plot_w, py)
+                    ctx.stroke()
+        ctx.set_line_width(1.0)
 
-    for i in range(n_y_ticks + 1):
-        y_val = min_y + i * (max_y - min_y) / n_y_ticks
+    for y_val, lbl in y_ticks:
         py = transform_y(y_val)
         ctx.set_source_rgba(0.88, 0.90, 0.93, 0.8)
         ctx.move_to(margin_left, py)
         ctx.line_to(margin_left + plot_w, py)
         ctx.stroke()
 
-        # Tick label
         ctx.set_source_rgb(0.3, 0.35, 0.4)
-        lbl = f"{y_val * 100:.0f}%" if max_y <= 1.05 and min_y >= 0.0 else f"{y_val:.2f}"
         extents = ctx.text_extents(lbl)
         ctx.move_to(margin_left - extents.width - 12, py + extents.height / 2)
         ctx.show_text(lbl)
 
     # X gridlines
-    superscripts = {"0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹", "-": "⁻"}
     if log_x:
         start_exp = int(math.floor(math.log10(min_x)))
         end_exp = int(math.ceil(math.log10(max_x)))
@@ -323,10 +470,10 @@ def render_chart(
                 sup = "".join(superscripts.get(c, c) for c in str(exp))
                 lbl = f"10{sup}"
                 extents = ctx.text_extents(lbl)
-                ctx.move_to(px - extents.width / 2, margin_top + plot_h + 20)
+                ctx.move_to(px - extents.width / 2, margin_top + plot_h + tick_font_size + 10)
                 ctx.show_text(lbl)
     else:
-        n_x_ticks = 6
+        n_x_ticks = 5 if x_is_percent else 6
         for i in range(n_x_ticks + 1):
             x_val = min_x + i * (max_x - min_x) / n_x_ticks
             px = transform_x(x_val)
@@ -336,9 +483,9 @@ def render_chart(
             ctx.stroke()
 
             ctx.set_source_rgb(0.3, 0.35, 0.4)
-            lbl = f"{x_val:,.0f}" if max_x >= 100 else f"{x_val:.2f}"
+            lbl = format_axis_val(x_val, x_is_percent, max_x)
             extents = ctx.text_extents(lbl)
-            ctx.move_to(px - extents.width / 2, margin_top + plot_h + 20)
+            ctx.move_to(px - extents.width / 2, margin_top + plot_h + tick_font_size + 10)
             ctx.show_text(lbl)
 
     # Clip series lines and markers to the plot bounding box
@@ -425,20 +572,27 @@ def render_chart(
     # Chart Title
     ctx.set_source_rgb(0.1, 0.15, 0.2)
     ctx.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
-    ctx.set_font_size(18)
+    actual_title_size = title_font_size
+    ctx.set_font_size(actual_title_size)
     title_ext = ctx.text_extents(title)
-    ctx.move_to(margin_left + (plot_w - title_ext.width) / 2, margin_top - 35)
+    while title_ext.width > width - 36 and actual_title_size > 14:
+        actual_title_size -= 1
+        ctx.set_font_size(actual_title_size)
+        title_ext = ctx.text_extents(title)
+    title_x = max(18, min(width - title_ext.width - 18, margin_left + (plot_w - title_ext.width) / 2))
+    ctx.move_to(title_x, margin_top - max(26, int(actual_title_size * 1.4)))
     ctx.show_text(title)
 
     # X-axis label
-    ctx.set_font_size(14)
+    ctx.set_font_size(label_font_size)
     x_ext = ctx.text_extents(x_label)
-    ctx.move_to(margin_left + (plot_w - x_ext.width) / 2, height - 25)
+    ctx.move_to(margin_left + (plot_w - x_ext.width) / 2, height - max(18, int(label_font_size * 1.1)))
     ctx.show_text(x_label)
 
     # Y-axis label (Rotated)
     ctx.save()
-    ctx.translate(margin_left - 60, margin_top + plot_h / 2)
+    y_label_x = max(int(label_font_size * 1.2) + 6, margin_left - int(max_y_tick_w) - 28)
+    ctx.translate(y_label_x, margin_top + plot_h / 2)
     ctx.rotate(-math.pi / 2)
     y_ext = ctx.text_extents(y_label)
     ctx.move_to(-y_ext.width / 2, 0)
@@ -446,8 +600,15 @@ def render_chart(
     ctx.restore()
 
     # Legend in optimal whitespace area
-    legend_w = 175
-    legend_h = 24 * len(series_list) + 14
+    ctx.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+    ctx.set_font_size(legend_font_size)
+    max_lbl_w = max(
+        (_draw_text_with_subscripts(ctx, s["name"], 0, 0, legend_font_size, measure_only=True) for s in series_list),
+        default=100.0,
+    )
+    legend_row_h = max(24, int(math.ceil(legend_font_size * 1.8)))
+    legend_w = max(175, int(math.ceil(max_lbl_w)) + 64)
+    legend_h = legend_row_h * len(series_list) + 14
 
     if legend_loc == "auto":
         corners = {
@@ -518,9 +679,9 @@ def render_chart(
     ctx.stroke()
 
     ctx.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
-    ctx.set_font_size(13)
+    ctx.set_font_size(legend_font_size)
     for idx, s in enumerate(series_list):
-        cy = legend_y + idx * 24 + 10
+        cy = legend_y + idx * legend_row_h + int(legend_row_h * 0.42)
         color = s.get("color", (0.2, 0.4, 0.8))
         marker = s.get("marker", "circle")
 
@@ -552,13 +713,15 @@ def render_chart(
             ctx.close_path()
             ctx.fill()
 
-        # Text
+        # Text (supporting A_B subscript rendering)
         ctx.set_source_rgb(0.2, 0.25, 0.3)
-        ctx.move_to(legend_x + 35, cy + 4)
-        ctx.show_text(s["name"])
+        _draw_text_with_subscripts(ctx, s["name"], legend_x + 35, cy + 4, legend_font_size, measure_only=False)
 
-    # Write surface to PNG
-    surface.write_to_png(output_path)
+    # Write surface to PDF or PNG
+    if is_pdf:
+        surface.finish()
+    else:
+        surface.write_to_png(output_path)
     print(f"Chart saved successfully: {output_path}")
 
 
@@ -647,7 +810,16 @@ def render_grouped_bar_chart(
         values = series_dict[alg]
         x_positions = indices - (0.8 / 2) + (i + 0.5) * bar_width
         color = palette[i % len(palette)]
-        bars = ax.bar(x_positions, values, width=bar_width * 0.92, label=alg, color=color, alpha=0.92, edgecolor="black", linewidth=0.5)
+        bars = ax.bar(
+            x_positions,
+            values,
+            width=bar_width * 0.92,
+            label=_format_subscript_mathtext(alg),
+            color=color,
+            alpha=0.92,
+            edgecolor="black",
+            linewidth=0.5,
+        )
 
         # Annotate values on top of bars
         for bar, val in zip(bars, values):
@@ -677,7 +849,9 @@ def render_grouped_bar_chart(
                 rotation=0
             )
 
-    ax.set_title(title, fontsize=15, fontweight="bold", pad=16, color="#1A202C")
+    legend_cols = 3 if n_series > 4 else max(1, n_series)
+    title_pad = 48 if n_series > legend_cols else 34
+    ax.set_title(title, fontsize=15, fontweight="bold", pad=title_pad, color="#1A202C")
     ax.set_xlabel(x_label, fontsize=12, fontweight="medium", labelpad=10, color="#2D3748")
     ax.set_ylabel(y_label, fontsize=12, fontweight="medium", labelpad=10, color="#2D3748")
     ax.set_xticks(indices)
@@ -687,19 +861,21 @@ def render_grouped_bar_chart(
         ax.set_yscale("log")
         ax.grid(axis="y", which="both", linestyle="--", alpha=0.3, color="#718096")
     else:
+        max_all = max((max(v) for v in series_dict.values() if v), default=1.0)
+        ax.set_ylim(0, max_all * 1.12)
         ax.grid(axis="y", linestyle="--", alpha=0.4, color="#A0AEC0")
 
     ax.legend(
         frameon=True,
         facecolor="#F8FAFC",
         edgecolor="#CBD5E1",
-        fontsize=10,
-        loc="upper center",
-        bbox_to_anchor=(0.5, 1.14),
-        ncol=n_series
+        fontsize=9,
+        loc="lower center",
+        bbox_to_anchor=(0.5, 1.01),
+        ncol=legend_cols
     )
     plt.tight_layout()
-    plt.savefig(output_path)
+    plt.savefig(output_path, bbox_inches="tight", pad_inches=0.2)
     plt.close(fig)
     print(f"Histogram saved successfully: {output_path}")
 

@@ -285,93 +285,111 @@ def render_pareto_charts(vortex_res, flann_kd_res, flann_km_res, nmslib_vp_res, 
     figures_dir = Path(figures_dir)
     figures_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. QPS vs Recall@1
+    # 1. Recall@1 vs QPS (QPS on Y-axis)
     series_recall = [
         {
             "name": "VORTEX",
-            "points": [(r["qps"], r["recall_at_1"], f"eps={r['params']['epsilon']}") for r in vortex_res],
+            "points": [(r["recall_at_1"], r["qps"], f"eps={r['params']['epsilon']}") for r in vortex_res],
             "color": (0.83, 0.18, 0.18),  # Crimson
             "marker": "circle",
             "draw_pareto": True,
         },
         {
             "name": "KD-Tree",
-            "points": [(r["qps"], r["recall_at_1"], f"chk={r['params']['checks']}") for r in flann_kd_res],
+            "points": [(r["recall_at_1"], r["qps"], f"chk={r['params']['checks']}") for r in flann_kd_res],
             "color": (0.10, 0.46, 0.82),  # Royal Blue
             "marker": "square",
             "draw_pareto": True,
         },
         {
             "name": "KMeans-Tree",
-            "points": [(r["qps"], r["recall_at_1"], f"chk={r['params']['checks']}") for r in flann_km_res],
+            "points": [(r["recall_at_1"], r["qps"], f"chk={r['params']['checks']}") for r in flann_km_res],
             "color": (0.96, 0.49, 0.0),   # Amber
             "marker": "diamond",
             "draw_pareto": True,
         },
         {
             "name": "VP-Tree",
-            "points": [(r["qps"], r["recall_at_1"], f"leaves={r['params']['maxLeavesToVisit']}") for r in nmslib_vp_res],
+            "points": [(r["recall_at_1"], r["qps"], f"leaves={r['params']['maxLeavesToVisit']}") for r in nmslib_vp_res],
             "color": (0.22, 0.56, 0.24),  # Emerald Green
             "marker": "triangle",
             "draw_pareto": True,
         },
     ]
 
-    chart_recall_path = figures_dir / f"qps_vs_recall_{dist}_d{dim}.png"
+    chart_recall_path = figures_dir / f"qps_vs_recall_{dist}_d{dim}.pdf"
     render_chart(
         series_list=series_recall,
-        title=f"QPS vs Recall@1 ({dist.capitalize()}, d={dim}, N={n_train:,})",
-        x_label="Queries Per Second (QPS) [Higher is Better]",
-        y_label="Recall@1 [Higher is Better]",
+        title=f"Recall@1 vs QPS ({dist.capitalize()}, d={dim}, N={n_train:,})",
+        x_label="Recall@1 [Higher is Better]",
+        y_label="Queries Per Second (QPS) [Higher is Better]",
         output_path=str(chart_recall_path),
-        log_x=True,
-        x_limits=(1e5, 1e7),
-        y_limits=(0.0, 1.0),
+        width=1050,
+        height=680,
+        log_x=False,
+        log_y=True,
+        x_limits=(0.0, 1.0),
+        y_limits=(1e5, 1e7),
+        x_is_percent=True,
+        y_is_percent=False,
+        title_font_size=24,
+        label_font_size=18,
+        tick_font_size=15,
+        legend_font_size=15,
         legend_loc="auto",
     )
 
-    # 2. QPS vs Spatial Proximity
+    # 2. Spatial Proximity vs QPS (QPS on Y-axis)
     series_prox = [
         {
             "name": "VORTEX",
-            "points": [(r["qps"], r["avg_proximity"], f"eps={r['params']['epsilon']}") for r in vortex_res],
+            "points": [(r["avg_proximity"], r["qps"], f"eps={r['params']['epsilon']}") for r in vortex_res],
             "color": (0.83, 0.18, 0.18),
             "marker": "circle",
             "draw_pareto": True,
         },
         {
             "name": "KD-Tree",
-            "points": [(r["qps"], r["avg_proximity"], f"chk={r['params']['checks']}") for r in flann_kd_res],
+            "points": [(r["avg_proximity"], r["qps"], f"chk={r['params']['checks']}") for r in flann_kd_res],
             "color": (0.10, 0.46, 0.82),
             "marker": "square",
             "draw_pareto": True,
         },
         {
             "name": "KMeans-Tree",
-            "points": [(r["qps"], r["avg_proximity"], f"chk={r['params']['checks']}") for r in flann_km_res],
+            "points": [(r["avg_proximity"], r["qps"], f"chk={r['params']['checks']}") for r in flann_km_res],
             "color": (0.96, 0.49, 0.0),
             "marker": "diamond",
             "draw_pareto": True,
         },
         {
             "name": "VP-Tree",
-            "points": [(r["qps"], r["avg_proximity"], f"leaves={r['params']['maxLeavesToVisit']}") for r in nmslib_vp_res],
+            "points": [(r["avg_proximity"], r["qps"], f"leaves={r['params']['maxLeavesToVisit']}") for r in nmslib_vp_res],
             "color": (0.22, 0.56, 0.24),
             "marker": "triangle",
             "draw_pareto": True,
         },
     ]
 
-    chart_prox_path = figures_dir / f"qps_vs_proximity_{dist}_d{dim}.png"
+    chart_prox_path = figures_dir / f"qps_vs_proximity_{dist}_d{dim}.pdf"
     render_chart(
         series_list=series_prox,
-        title=f"QPS vs Spatial Proximity ({dist.capitalize()}, d={dim}, N={n_train:,})",
-        x_label="Queries Per Second (QPS) [Higher is Better]",
-        y_label="Spatial Proximity [Higher is Better]",
+        title=f"Spatial Proximity vs QPS ({dist.capitalize()}, d={dim}, N={n_train:,})",
+        x_label="Spatial Proximity [Higher is Better]",
+        y_label="Queries Per Second (QPS) [Higher is Better]",
         output_path=str(chart_prox_path),
-        log_x=True,
-        x_limits=(1e5, 1e7),
-        y_limits=(0.50, 1.0),
+        width=1050,
+        height=680,
+        log_x=False,
+        log_y=True,
+        x_limits=(0.80, 1.0),
+        y_limits=(1e5, 1e7),
+        x_is_percent=True,
+        y_is_percent=False,
+        title_font_size=24,
+        label_font_size=18,
+        tick_font_size=15,
+        legend_font_size=15,
         legend_loc="auto",
     )
 
@@ -476,7 +494,7 @@ def run_synthetic_benchmark(quick=False, scale="10k", dims=(32, 64, 128), distri
             ])
 
         # Render Grouped Histograms across dimensions for this distribution
-        hist_time_path = figures_dir / f"indexing_time_comparison_{dist}.png"
+        hist_time_path = figures_dir / f"indexing_time_comparison_{dist}.pdf"
         render_grouped_bar_chart(
             categories=dim_labels,
             series_dict=indexing_times_by_alg,
@@ -488,7 +506,7 @@ def run_synthetic_benchmark(quick=False, scale="10k", dims=(32, 64, 128), distri
             log_y=False
         )
 
-        hist_mem_path = figures_dir / f"memory_footprint_comparison_{dist}.png"
+        hist_mem_path = figures_dir / f"memory_footprint_comparison_{dist}.pdf"
         render_grouped_bar_chart(
             categories=dim_labels,
             series_dict=memory_footprints_by_alg,
@@ -535,21 +553,21 @@ This report evaluates **VORTEX** against **KD-Tree** (FLANN), **KMeans-Tree** (F
 
 ## 3. Visualizations
 
-### 3.1 Pareto Trade-Off Curves (QPS vs Recall@1 & QPS vs Spatial Proximity)
+### 3.1 Pareto Trade-Off Curves (Recall@1 vs QPS & Spatial Proximity vs QPS)
 
-- Uniform d=32: [QPS vs Recall](figures/qps_vs_recall_uniform_d32.png) | [QPS vs Proximity](figures/qps_vs_proximity_uniform_d32.png)
-- Uniform d=64: [QPS vs Recall](figures/qps_vs_recall_uniform_d64.png) | [QPS vs Proximity](figures/qps_vs_proximity_uniform_d64.png)
-- Uniform d=128: [QPS vs Recall](figures/qps_vs_recall_uniform_d128.png) | [QPS vs Proximity](figures/qps_vs_proximity_uniform_d128.png)
-- Clustered d=32: [QPS vs Recall](figures/qps_vs_recall_clustered_d32.png) | [QPS vs Proximity](figures/qps_vs_proximity_clustered_d32.png)
-- Clustered d=64: [QPS vs Recall](figures/qps_vs_recall_clustered_d64.png) | [QPS vs Proximity](figures/qps_vs_proximity_clustered_d64.png)
-- Clustered d=128: [QPS vs Recall](figures/qps_vs_recall_clustered_d128.png) | [QPS vs Proximity](figures/qps_vs_proximity_clustered_d128.png)
+- Uniform d=32: [Recall vs QPS](figures/qps_vs_recall_uniform_d32.pdf) | [Proximity vs QPS](figures/qps_vs_proximity_uniform_d32.pdf)
+- Uniform d=64: [Recall vs QPS](figures/qps_vs_recall_uniform_d64.pdf) | [Proximity vs QPS](figures/qps_vs_proximity_uniform_d64.pdf)
+- Uniform d=128: [Recall vs QPS](figures/qps_vs_recall_uniform_d128.pdf) | [Proximity vs QPS](figures/qps_vs_proximity_uniform_d128.pdf)
+- Clustered d=32: [Recall vs QPS](figures/qps_vs_recall_clustered_d32.pdf) | [Proximity vs QPS](figures/qps_vs_proximity_clustered_d32.pdf)
+- Clustered d=64: [Recall vs QPS](figures/qps_vs_recall_clustered_d64.pdf) | [Proximity vs QPS](figures/qps_vs_proximity_clustered_d64.pdf)
+- Clustered d=128: [Recall vs QPS](figures/qps_vs_recall_clustered_d128.pdf) | [Proximity vs QPS](figures/qps_vs_proximity_clustered_d128.pdf)
 
 ### 3.2 Indexing Time & Memory Footprint Histograms
 
-- Uniform Indexing Time: [indexing_time_comparison_uniform.png](figures/indexing_time_comparison_uniform.png)
-- Uniform Memory Footprint: [memory_footprint_comparison_uniform.png](figures/memory_footprint_comparison_uniform.png)
-- Clustered Indexing Time: [indexing_time_comparison_clustered.png](figures/indexing_time_comparison_clustered.png)
-- Clustered Memory Footprint: [memory_footprint_comparison_clustered.png](figures/memory_footprint_comparison_clustered.png)
+- Uniform Indexing Time: [indexing_time_comparison_uniform.pdf](figures/indexing_time_comparison_uniform.pdf)
+- Uniform Memory Footprint: [memory_footprint_comparison_uniform.pdf](figures/memory_footprint_comparison_uniform.pdf)
+- Clustered Indexing Time: [indexing_time_comparison_clustered.pdf](figures/indexing_time_comparison_clustered.pdf)
+- Clustered Memory Footprint: [memory_footprint_comparison_clustered.pdf](figures/memory_footprint_comparison_clustered.pdf)
 """
 
     report_path = Path("results/ann_synthetic_benchmark_report.md")
@@ -604,7 +622,7 @@ def replot_from_json(json_path="results/ann_synthetic_benchmark_results.json", f
             title=f"Indexing Time Comparison ({dist.capitalize()} Distribution, N=10,000)",
             x_label="Ambient Dimension",
             y_label="Index Build Time (Seconds) [Lower is Better]",
-            output_path=str(fig_p / f"indexing_time_comparison_{dist}.png"),
+            output_path=str(fig_p / f"indexing_time_comparison_{dist}.pdf"),
             unit="s",
             log_y=False
         )
@@ -614,7 +632,7 @@ def replot_from_json(json_path="results/ann_synthetic_benchmark_results.json", f
             title=f"Memory Footprint Comparison ({dist.capitalize()} Distribution, N=10,000)",
             x_label="Ambient Dimension",
             y_label="Index Memory Footprint (MB) [Lower is Better]",
-            output_path=str(fig_p / f"memory_footprint_comparison_{dist}.png"),
+            output_path=str(fig_p / f"memory_footprint_comparison_{dist}.pdf"),
             unit="MB",
             log_y=False
         )
