@@ -26,7 +26,7 @@ sys.path.insert(0, str(repo_root))
 sys.path.insert(0, str(repo_root / "python"))
 
 from vortex import Vortex, FlannKDTree, HcnngGraph, SharedDataset
-from experiments.hcnng_experiment import (
+from experiments.seed_selection_experiment import (
     DATASET_PATHS,
     get_hcnng_cache_paths,
     load_texmex_dataset,
@@ -423,9 +423,9 @@ def generate_tuning_summary_and_report(all_data, figures_dir="results/figures"):
         render_grouped_bar_chart(
             categories=ds_labels,
             series_dict=bar_series_mem,
-            title="Seed Selector Memory Footprint Comparison",
+            title="Seed Selector Index Size Comparison",
             x_label="Dataset",
-            y_label="Memory Footprint (MB) [Lower is Better]",
+            y_label="Index Size (MB) [Lower is Better]",
             output_path=str(figures_dir / "vortex_tuning_memory_comparison.png"),
             unit="MB",
             log_y=False,

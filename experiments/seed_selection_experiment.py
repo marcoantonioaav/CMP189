@@ -1,5 +1,5 @@
 """
-HCNNG Seed Selection Experiment on SIFT1M (d=128) and GIST1M (d=960).
+Seed Selection Experiment on SIFT1M (d=128) and GIST1M (d=960).
 
 Evaluates VORTEX as an entry-point (seed) selector for the faithful C++ HCNNG
 (Hierarchical Clustering-based Nearest Neighbor Graphs) implementation,
@@ -12,7 +12,7 @@ comparing over the exact same built (and .ivecs-cached) HCNNG graph instance:
                                 built with VORTEX's native NN-Descent + RNG graph oracle,
                                 selecting the closest seed in the leaf bucket to the query
 
-Target Metrics: Recall@100 vs QPS, Avg Graph Distance Evaluations, Indexing Time, and Memory Footprint.
+Target Metrics: Recall@100 vs QPS, Indexing Time, and Index Size.
 Does not modify or deprecate experiments/ann_experiment.py.
 """
 
@@ -222,7 +222,7 @@ def render_dataset_charts(
         log_y=log_qps,
     )
 
-    out_path = figures_dir / f"hcnng_qps_vs_recall100_{ds_name}.pdf"
+    out_path = figures_dir / f"seed_selection_qps_vs_recall100_{ds_name}.pdf"
     render_chart(
         series_list=series_list,
         title=f"HCNNG Seed Selection: Recall@100 vs QPS ({ds_name.upper()}, d={dim}, N={n_base:,})",
@@ -261,8 +261,12 @@ def run_dataset_experiment(ds_name, args, figures_dir):
     dataset_mb = (n_base * dim * 4.0) / (1024.0 * 1024.0)
 
     print("\n" + "=" * 80)
-    print(f"HCNNG EXPERIMENT: {ds_name.upper()} | N={n_base:,}, d={dim}, Q={n_queries:,}, k={k}")
+    print(f"SEED SELECTION EXPERIMENT: {ds_name.upper()} | N={n_base:,}, d={dim}, Q={n_queries:,}, k={k}")
     print("=" * 80)
+
+    ds_results = {}
+    total_stages = 3 + len(args.kdt_trees)
+    stage = 1
 
     # Transfer base array into single SharedDataset capsule, then drop Python copy to save RAM
     t_share0 = time.perf_counter()
@@ -338,12 +342,8 @@ def run_dataset_experiment(ds_name, args, figures_dir):
     hcnng_total_mb = round(dataset_mb + hcnng_graph_mb, 2)
     print(
         f"  HCNNG Build: {hcnng_build_s:.2f} s | Edges: {h_stats['num_edges']:,} | "
-        f"Avg Deg: {h_stats['avg_degree']:.2f} (Max: {h_stats['max_degree']}) | RAM: {hcnng_total_mb:.2f} MB"
+        f"Avg Deg: {h_stats['avg_degree']:.2f} (Max: {h_stats['max_degree']}) | Index Size: {hcnng_total_mb:.2f} MB"
     )
-
-    ds_results = {}
-    total_stages = 3 + len(args.kdt_trees)
-    stage = 1
 
     # 2. Evaluate HCNNG_RNG
     print(f"\n--- [{stage}/{total_stages}] Evaluating HCNNG_RNG (Random Entry Point) ---")
@@ -439,11 +439,12 @@ def run_dataset_experiment(ds_name, args, figures_dir):
     vtx_shared_build_s = time.perf_counter() - t_vs0
     vs_stats = vtx_shared.get_stats()
     vs_index_s = hcnng_build_s + vtx_shared_build_s
-    vs_tree_mb = (vs_stats.get("total_nodes", 0) * 64.0) / (1024.0 * 1024.0)
+    vs_bucket_entries = vs_stats.get("total_bucket_entries", 0)
+    vs_tree_mb = (vs_stats.get("total_nodes", 0) * 64.0 + vs_bucket_entries * 4.0) / (1024.0 * 1024.0)
     vs_total_mb = round(hcnng_total_mb + vs_tree_mb, 2)
     print(
         f"  VORTEX (HCNNG-Graph) Build: {vtx_shared_build_s:.2f} s | Nodes: {vs_stats.get('total_nodes', 0):,} | "
-        f"r_max={vs_stats.get('effective_r_max', 0.0):.3f} | Combined Index Time: {vs_index_s:.2f} s | RAM: {vs_total_mb:.2f} MB"
+        f"r_max={vs_stats.get('effective_r_max', 0.0):.3f} | Combined Index Time: {vs_index_s:.2f} s | Index Size: {vs_total_mb:.2f} MB"
     )
 
     vtx_shared_runs = []
@@ -465,6 +466,7 @@ def run_dataset_experiment(ds_name, args, figures_dir):
             "seed_build_time_s": vtx_shared_build_s,
             "mem_mb": vs_total_mb,
             "vortex_nodes": vs_stats.get("total_nodes", 0),
+            "total_bucket_entries": vs_bucket_entries,
             "effective_r_max": vs_stats.get("effective_r_max", 0.0),
         })
         print(
@@ -597,17 +599,17 @@ def generate_summary_plots_and_report(all_data, figures_dir="results/figures"):
         title="HCNNG Total Indexing Time Comparison",
         x_label="Dataset",
         y_label="Total Index Build Time (Seconds) [Lower is Better]",
-        output_path=str(figures_dir / "hcnng_indexing_time_comparison.pdf"),
+        output_path=str(figures_dir / "seed_selection_indexing_time_comparison.pdf"),
         unit="s",
         log_y=False,
     )
     render_grouped_bar_chart(
         categories=ds_labels,
         series_dict=memory_mb,
-        title="HCNNG Memory Footprint Comparison",
+        title="HCNNG Index Size Comparison",
         x_label="Dataset",
-        y_label="Memory Footprint (MB) [Lower is Better]",
-        output_path=str(figures_dir / "hcnng_memory_footprint_comparison.pdf"),
+        y_label="Index Size (MB) [Lower is Better]",
+        output_path=str(figures_dir / "seed_selection_index_size_comparison.pdf"),
         unit="MB",
         log_y=False,
     )
@@ -616,18 +618,18 @@ def generate_summary_plots_and_report(all_data, figures_dir="results/figures"):
     table_md = format_markdown_table(headers, table_rows)
 
     plot_links = "\n".join(
-        f"- **{d.upper()}**: [Recall@100 vs QPS](figures/hcnng_qps_vs_recall100_{d}.pdf)"
+        f"- **{d.upper()}**: [Recall@100 vs QPS](figures/seed_selection_qps_vs_recall100_{d}.pdf)"
         for d in ds_names
     )
 
     kdt_summary = ", ".join(a for a in algs if a.startswith("HCNNG_KDT")) or "HCNNG_KDT"
-    report_md = f"""# HCNNG Entry-Point Seed Selection Experiment Report (SIFT & GIST)
+    report_md = f"""# HCNNG Seed Selection Experiment Report (SIFT & GIST)
 
 Generated on: {time.strftime('%Y-%m-%d %H:%M:%S')}
 
 ## 1. Experiment Overview
 
-Evaluates **VORTEX** as an $\\mathcal{{O}}(h)$ zero-distance-evaluation entry-point selector for **HCNNG** (`minsize=1000`, `num_trees=20`), compared over the **exact same built (`.ivecs`-cached) HCNNG graph instance** against:
+Evaluates **VORTEX** as an entry-point selector for **HCNNG** (`minsize=1000`, `num_trees=20`), compared over the **exact same built (`.ivecs`-cached) HCNNG graph instance** against:
 - **`HCNNG_RNG`**: Default random vertex selection (`jalvarm/hcnng` baseline).
 - **`{kdt_summary}`**: FLANN KD-Tree seeder (`num_trees=10`, `checks=10`, matching the HCNNG paper).
 - **`HCNNG_VTX (HCNNG-Graph)`**: VORTEX tree (`enable_buckets=False`, `r_max="auto"`) built directly from the HCNNG adjacency graph.
@@ -646,20 +648,20 @@ Evaluates **VORTEX** as an $\\mathcal{{O}}(h)$ zero-distance-evaluation entry-po
 ### 3.1 Recall@100 vs QPS Pareto Curves
 {plot_links}
 
-### 3.2 Indexing Time & Memory Footprint
-- [Indexing Time Comparison](figures/hcnng_indexing_time_comparison.pdf)
-- [Memory Footprint Comparison](figures/hcnng_memory_footprint_comparison.pdf)
+### 3.2 Indexing Time & Index Size
+- [Indexing Time Comparison](figures/seed_selection_indexing_time_comparison.pdf)
+- [Index Size Comparison](figures/seed_selection_index_size_comparison.pdf)
 """
 
-    report_path = Path("results/hcnng_sift_gist_report.md")
+    report_path = Path("results/seed_selection_report.md")
     report_path.parent.mkdir(parents=True, exist_ok=True)
     with open(report_path, "w") as f:
         f.write(report_md)
-    print(f"\nSaved HCNNG benchmark report to {report_path}")
+    print(f"\nSaved Seed Selection benchmark report to {report_path}")
 
 
 def replot_from_json(
-    json_path="results/hcnng_sift_gist_results.json",
+    json_path="results/seed_selection_results.json",
     figures_dir="results/figures",
     recall_limits=(0.50, 1.00),
     qps_limits=(None, None),
@@ -692,7 +694,7 @@ def main():
     parser.add_argument("--minsize", type=int, default=1000, help="HCNNG leaf cluster size threshold.")
     parser.add_argument("--num-trees", type=int, default=20, help="HCNNG clustering iterations.")
     parser.add_argument("--k", type=int, default=100, help="Recall@k target (default: 100).")
-    parser.add_argument("--T", type=int, nargs="+", default=[100, 200, 300, 500, 1000, 1500, 2000, 2500, 3000, 4000, 5000, 7000], help="Search eval budgets.")
+    parser.add_argument("--T", type=int, nargs="+", default=[100, 200, 300, 500, 1000, 1500, 2000, 2500, 3000, 4000, 5000, 7000], help="HCNNG search eval budgets.")
     parser.add_argument("--kdt-trees", type=int, nargs="+", default=[10], help="FLANN KD-Tree counts (HCNNG_KDT; default: 10).")
     parser.add_argument("--kdt-checks", type=int, default=None, help="Override FLANN checks per query (defaults to num_trees).")
     parser.add_argument("--rebuild-graph", action="store_true", help="Ignore cached .ivecs HCNNG graph and rebuild from scratch.")
@@ -725,7 +727,7 @@ def main():
     for ds in args.datasets:
         all_data[ds] = run_dataset_experiment(ds, args, figures_dir)
 
-    save_json(all_data, "results/hcnng_sift_gist_results.json")
+    save_json(all_data, "results/seed_selection_results.json")
     generate_summary_plots_and_report(all_data, figures_dir=figures_dir)
 
 

@@ -560,6 +560,21 @@ def render_chart(
                 ctx.set_source_rgb(1.0, 1.0, 1.0)
                 ctx.set_line_width(1.5)
                 ctx.stroke()
+            elif marker == "pentagon":
+                sz = 6.2
+                for k_v in range(5):
+                    ang = -math.pi / 2 + k_v * (2 * math.pi / 5)
+                    vx = px + sz * math.cos(ang)
+                    vy = py + sz * math.sin(ang)
+                    if k_v == 0:
+                        ctx.move_to(vx, vy)
+                    else:
+                        ctx.line_to(vx, vy)
+                ctx.close_path()
+                ctx.fill_preserve()
+                ctx.set_source_rgb(1.0, 1.0, 1.0)
+                ctx.set_line_width(1.5)
+                ctx.stroke()
 
     ctx.restore()
 
@@ -710,6 +725,17 @@ def render_chart(
             ctx.move_to(legend_x + 12.5, cy - 5)
             ctx.line_to(legend_x + 18, cy + 4.5)
             ctx.line_to(legend_x + 7, cy + 4.5)
+            ctx.close_path()
+            ctx.fill()
+        elif marker == "pentagon":
+            for k_v in range(5):
+                ang = -math.pi / 2 + k_v * (2 * math.pi / 5)
+                vx = (legend_x + 12.5) + 5.5 * math.cos(ang)
+                vy = cy + 5.5 * math.sin(ang)
+                if k_v == 0:
+                    ctx.move_to(vx, vy)
+                else:
+                    ctx.line_to(vx, vy)
             ctx.close_path()
             ctx.fill()
 

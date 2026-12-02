@@ -2,11 +2,7 @@ build/
 results/
 data/
 third_party/
+docs/
 __pycache__/
 *.o
 *.so
-docs/*.aux
-docs/*.log
-docs/*.out
-docs/*.synctex.gz
-

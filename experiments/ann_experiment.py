@@ -149,8 +149,8 @@ def benchmark_flann_kdtree(train_data, query_data, gt_indices, gt_distances, che
         return idx
 
     index, build_time_s, _ = measure_memory_footprint(build_flann_kd)
-    # 4 randomized KD-trees (4 * 2N nodes * 32B) + dataset matrix copy (N * dim * 4B)
-    kd_struct_mb = (4 * 2 * len(train_data) * 32.0 + len(train_data) * dim * 4.0) / (1024.0 * 1024.0)
+    # 1 randomized KD-tree (1 * 2N nodes * 32B) + dataset matrix copy (N * dim * 4B)
+    kd_struct_mb = (1 * 2 * len(train_data) * 32.0 + len(train_data) * dim * 4.0) / (1024.0 * 1024.0)
     kd_mem_mb = round(kd_struct_mb, 2)
     print(f"  KD-Tree Indexing Time: {build_time_s:.2f} s | Memory Footprint: {kd_mem_mb:.2f} MB")
 
@@ -510,9 +510,9 @@ def run_synthetic_benchmark(quick=False, scale="10k", dims=(32, 64, 128), distri
         render_grouped_bar_chart(
             categories=dim_labels,
             series_dict=memory_footprints_by_alg,
-            title=f"Memory Footprint Comparison ({dist.capitalize()} Distribution, N=10,000)",
+            title=f"Index Size Comparison ({dist.capitalize()} Distribution, N=10,000)",
             x_label="Ambient Dimension",
-            y_label="Index Memory Footprint (MB) [Lower is Better]",
+            y_label="Index Size (MB) [Lower is Better]",
             output_path=str(hist_mem_path),
             unit="MB",
             log_y=False
@@ -629,9 +629,9 @@ def replot_from_json(json_path="results/ann_synthetic_benchmark_results.json", f
         render_grouped_bar_chart(
             categories=dim_labels,
             series_dict=memory_footprints_by_alg,
-            title=f"Memory Footprint Comparison ({dist.capitalize()} Distribution, N=10,000)",
+            title=f"Index Size Comparison ({dist.capitalize()} Distribution, N=10,000)",
             x_label="Ambient Dimension",
-            y_label="Index Memory Footprint (MB) [Lower is Better]",
+            y_label="Index Size (MB) [Lower is Better]",
             output_path=str(fig_p / f"memory_footprint_comparison_{dist}.pdf"),
             unit="MB",
             log_y=False
