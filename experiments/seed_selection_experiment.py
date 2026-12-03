@@ -34,6 +34,7 @@ from experiments.download_datasets import read_fvecs, read_ivecs
 from experiments.common import (
     format_markdown_table,
     render_chart,
+    render_chart_grid,
     render_grouped_bar_chart,
     save_json,
 )
@@ -182,19 +183,7 @@ def compute_visible_qps_limits(series_list, recall_min, recall_max, qps_min=None
     return (lo, hi)
 
 
-def render_dataset_charts(
-    ds_name,
-    ds_results,
-    n_base,
-    dim,
-    figures_dir,
-    recall_limits=(0.50, 1.00),
-    qps_limits=None,
-    log_qps=False,
-):
-    figures_dir = Path(figures_dir)
-    figures_dir.mkdir(parents=True, exist_ok=True)
-
+def _build_dataset_series(ds_results):
     series_list = []
     kdt_idx = 0
     for alg_name in ordered_algorithm_names(ds_results):
@@ -211,6 +200,23 @@ def render_dataset_charts(
             "marker": marker,
             "draw_pareto": True,
         })
+    return series_list
+
+
+def render_dataset_charts(
+    ds_name,
+    ds_results,
+    n_base,
+    dim,
+    figures_dir,
+    recall_limits=(0.50, 1.00),
+    qps_limits=None,
+    log_qps=False,
+):
+    figures_dir = Path(figures_dir)
+    figures_dir.mkdir(parents=True, exist_ok=True)
+
+    series_list = _build_dataset_series(ds_results)
 
     qps_min, qps_max = qps_limits if qps_limits is not None else (None, None)
     y_limits = compute_visible_qps_limits(
@@ -225,22 +231,21 @@ def render_dataset_charts(
     out_path = figures_dir / f"seed_selection_qps_vs_recall100_{ds_name}.pdf"
     render_chart(
         series_list=series_list,
-        title=f"HCNNG Seed Selection: Recall@100 vs QPS ({ds_name.upper()}, d={dim}, N={n_base:,})",
-        x_label="Recall@100 [Higher is Better]",
-        y_label="Queries Per Second (QPS) [Higher is Better]",
+        title="",
+        x_label="Recall@100",
+        y_label="QPS (log scale)" if log_qps else "QPS",
         output_path=str(out_path),
-        width=1050,
-        height=680,
+        width=900,
+        height=580,
         log_x=False,
         log_y=log_qps,
         x_limits=recall_limits,
         y_limits=y_limits,
         x_is_percent=True,
         y_is_percent=False,
-        title_font_size=24,
-        label_font_size=18,
-        tick_font_size=15,
-        legend_font_size=15,
+        label_font_size=22,
+        tick_font_size=19,
+        legend_font_size=19,
         legend_loc="auto",
     )
 
@@ -561,14 +566,59 @@ def run_dataset_experiment(ds_name, args, figures_dir):
     }
 
 
-def generate_summary_plots_and_report(all_data, figures_dir="results/figures"):
+def generate_summary_plots_and_report(
+    all_data,
+    figures_dir="results/figures",
+    recall_limits=(0.50, 1.00),
+    qps_limits=(None, None),
+    log_qps=False,
+):
     figures_dir = Path(figures_dir)
     ds_names = list(all_data.keys())
     merged_results = {}
     for d in ds_names:
         merged_results.update(all_data[d]["results"])
     algs = ordered_algorithm_names(merged_results)
-    ds_labels = [f"{d.upper()} (d={all_data[d]['dim']})" for d in ds_names]
+    ds_labels = [d.upper() for d in ds_names]
+
+    if len(ds_names) >= 2:
+        qps_min, qps_max = qps_limits if qps_limits is not None else (None, None)
+        pair_row = []
+        for d in ds_names:
+            series = _build_dataset_series(all_data[d]["results"])
+            y_lim = compute_visible_qps_limits(
+                series,
+                recall_min=recall_limits[0],
+                recall_max=recall_limits[1],
+                qps_min=qps_min,
+                qps_max=qps_max,
+                log_y=log_qps,
+            )
+            pair_row.append({
+                "series_list": series,
+                "log_x": False,
+                "log_y": log_qps,
+                "x_limits": recall_limits,
+                "y_limits": y_lim,
+                "x_is_percent": True,
+                "y_is_percent": False,
+            })
+        render_chart_grid(
+            panels=[pair_row],
+            output_path=str(figures_dir / "seed_selection_qps_vs_recall100_pair.pdf"),
+            row_labels=None,
+            col_labels=[d.upper() for d in ds_names],
+            x_label="Recall@100",
+            y_label="QPS (log scale)" if log_qps else "QPS",
+            width=1280,
+            height=540,
+            share_x=True,
+            share_y=False,
+            label_font_size=24,
+            tick_font_size=20,
+            header_font_size=24,
+            legend_font_size=21,
+        )
 
     indexing_times = {a: [] for a in algs}
     memory_mb = {a: [] for a in algs}
@@ -596,9 +646,9 @@ def generate_summary_plots_and_report(all_data, figures_dir="results/figures"):
     render_grouped_bar_chart(
         categories=ds_labels,
         series_dict=indexing_times,
-        title="HCNNG Total Indexing Time Comparison",
+        title="",
         x_label="Dataset",
-        y_label="Total Index Build Time (Seconds) [Lower is Better]",
+        y_label="Build Time (s)",
         output_path=str(figures_dir / "seed_selection_indexing_time_comparison.pdf"),
         unit="s",
         log_y=False,
@@ -606,9 +656,9 @@ def generate_summary_plots_and_report(all_data, figures_dir="results/figures"):
     render_grouped_bar_chart(
         categories=ds_labels,
         series_dict=memory_mb,
-        title="HCNNG Index Size Comparison",
+        title="",
         x_label="Dataset",
-        y_label="Index Size (MB) [Lower is Better]",
+        y_label="Index Size (MB)",
         output_path=str(figures_dir / "seed_selection_index_size_comparison.pdf"),
         unit="MB",
         log_y=False,
@@ -621,6 +671,8 @@ def generate_summary_plots_and_report(all_data, figures_dir="results/figures"):
         f"- **{d.upper()}**: [Recall@100 vs QPS](figures/seed_selection_qps_vs_recall100_{d}.pdf)"
         for d in ds_names
     )
+    if len(ds_names) >= 2:
+        plot_links += "\n- **SIFT & GIST (Side-by-Side)**: [Recall@100 vs QPS Pair](figures/seed_selection_qps_vs_recall100_pair.pdf)"
 
     kdt_summary = ", ".join(a for a in algs if a.startswith("HCNNG_KDT")) or "HCNNG_KDT"
     report_md = f"""# HCNNG Seed Selection Experiment Report (SIFT & GIST)
@@ -684,7 +736,13 @@ def replot_from_json(
             qps_limits=qps_limits,
             log_qps=log_qps,
         )
-    generate_summary_plots_and_report(all_data, figures_dir=figures_dir)
+    generate_summary_plots_and_report(
+        all_data,
+        figures_dir=figures_dir,
+        recall_limits=recall_limits,
+        qps_limits=qps_limits,
+        log_qps=log_qps,
+    )
 
 
 def main():
@@ -728,7 +786,13 @@ def main():
         all_data[ds] = run_dataset_experiment(ds, args, figures_dir)
 
     save_json(all_data, "results/seed_selection_results.json")
-    generate_summary_plots_and_report(all_data, figures_dir=figures_dir)
+    generate_summary_plots_and_report(
+        all_data,
+        figures_dir=figures_dir,
+        recall_limits=recall_limits,
+        qps_limits=qps_limits,
+        log_qps=log_qps,
+    )
 
 
 if __name__ == "__main__":

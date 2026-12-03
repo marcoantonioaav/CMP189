@@ -174,8 +174,8 @@ def render_tuning_charts(ds_name, ds_entry, figures_dir):
     kdt_runs = ds_entry["kdt_runs"]
     vtx_runs = ds_entry["vtx_runs"]
 
-    kdt_rec_pts = [(r["qps"], r["recall_at_1"], r["label"]) for r in kdt_runs]
-    vtx_rec_pts = [(r["qps"], r["recall_at_1"], r["label"]) for r in vtx_runs]
+    kdt_rec_pts = [(r["recall_at_1"], r["qps"], r["label"]) for r in kdt_runs]
+    vtx_rec_pts = [(r["recall_at_1"], r["qps"], r["label"]) for r in vtx_runs]
     render_chart(
         series_list=[
             {
@@ -193,16 +193,19 @@ def render_tuning_charts(ds_name, ds_entry, figures_dir):
                 "draw_pareto": True,
             },
         ],
-        title=f"Seed Tuning Pareto: Seed QPS vs Seed Recall@1 ({ds_name.upper()}, d={dim}, N={n_base:,})",
-        x_label="Seed Selection Throughput (QPS) [Higher is Better]",
-        y_label="Seed Recall@1 [Higher is Better]",
-        output_path=str(figures_dir / f"vortex_tuning_qps_vs_recall1_{ds_name}.png"),
-        log_x=True,
+        title="",
+        x_label="Seed Recall@1",
+        y_label="QPS (log scale)",
+        output_path=str(figures_dir / f"vortex_tuning_qps_vs_recall1_{ds_name}.pdf"),
+        log_x=False,
+        log_y=True,
+        x_is_percent=True,
+        y_is_percent=False,
         legend_loc="auto",
     )
 
-    kdt_prox_pts = [(r["qps"], r["avg_proximity"], r["label"]) for r in kdt_runs]
-    vtx_prox_pts = [(r["qps"], r["avg_proximity"], r["label"]) for r in vtx_runs]
+    kdt_prox_pts = [(r["avg_proximity"], r["qps"], r["label"]) for r in kdt_runs]
+    vtx_prox_pts = [(r["avg_proximity"], r["qps"], r["label"]) for r in vtx_runs]
     render_chart(
         series_list=[
             {
@@ -220,12 +223,15 @@ def render_tuning_charts(ds_name, ds_entry, figures_dir):
                 "draw_pareto": True,
             },
         ],
-        title=f"Seed Tuning Pareto: Seed QPS vs Spatial Proximity ({ds_name.upper()}, d={dim}, N={n_base:,})",
-        x_label="Seed Selection Throughput (QPS) [Higher is Better]",
-        y_label="Seed Spatial Proximity (||q - p*|| / ||q - p_seed||) [Higher is Better]",
-        output_path=str(figures_dir / f"vortex_tuning_qps_vs_proximity_{ds_name}.png"),
-        log_x=True,
-        y_limits=(0.0, 1.0),
+        title="",
+        x_label="Seed Spatial Proximity",
+        y_label="QPS (log scale)",
+        output_path=str(figures_dir / f"vortex_tuning_qps_vs_proximity_{ds_name}.pdf"),
+        log_x=False,
+        log_y=True,
+        x_limits=(0.0, 1.0),
+        x_is_percent=True,
+        y_is_percent=False,
         legend_loc="auto",
     )
 
@@ -413,20 +419,20 @@ def generate_tuning_summary_and_report(all_data, figures_dir="results/figures"):
         render_grouped_bar_chart(
             categories=ds_labels,
             series_dict=bar_series_time,
-            title="Seed Selector Build Time Comparison (Excl. Cached HCNNG Build)",
+            title="",
             x_label="Dataset",
-            y_label="Seeder Build Time (Seconds) [Lower is Better]",
-            output_path=str(figures_dir / "vortex_tuning_indexing_time_comparison.png"),
+            y_label="Build Time (s)",
+            output_path=str(figures_dir / "vortex_tuning_indexing_time_comparison.pdf"),
             unit="s",
             log_y=False,
         )
         render_grouped_bar_chart(
             categories=ds_labels,
             series_dict=bar_series_mem,
-            title="Seed Selector Index Size Comparison",
+            title="",
             x_label="Dataset",
-            y_label="Index Size (MB) [Lower is Better]",
-            output_path=str(figures_dir / "vortex_tuning_memory_comparison.png"),
+            y_label="Index Size (MB)",
+            output_path=str(figures_dir / "vortex_tuning_memory_comparison.pdf"),
             unit="MB",
             log_y=False,
         )

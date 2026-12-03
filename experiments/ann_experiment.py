@@ -35,6 +35,7 @@ from experiments.common import (
     evaluate_metrics,
     format_markdown_table,
     render_chart,
+    render_chart_grid,
     render_grouped_bar_chart,
     measure_memory_footprint,
     save_json,
@@ -281,6 +282,93 @@ def benchmark_nmslib_vptree(train_data, query_data, gt_indices, gt_distances, le
     return sweep_results, build_time_s, vp_mem_mb
 
 
+def _build_proximity_series(vortex_res, flann_kd_res, flann_km_res, nmslib_vp_res):
+    series = [
+        {
+            "name": "VORTEX",
+            "points": [(r["avg_proximity"], r["qps"], f"eps={r['params']['epsilon']}") for r in vortex_res],
+            "color": (0.83, 0.18, 0.18),
+            "marker": "circle",
+            "draw_pareto": True,
+        },
+        {
+            "name": "KD-Tree",
+            "points": [(r["avg_proximity"], r["qps"], f"chk={r['params']['checks']}") for r in flann_kd_res],
+            "color": (0.10, 0.46, 0.82),
+            "marker": "square",
+            "draw_pareto": True,
+        },
+        {
+            "name": "KMeans-Tree",
+            "points": [(r["avg_proximity"], r["qps"], f"chk={r['params']['checks']}") for r in flann_km_res],
+            "color": (0.96, 0.49, 0.0),
+            "marker": "diamond",
+            "draw_pareto": True,
+        },
+        {
+            "name": "VP-Tree",
+            "points": [(r["avg_proximity"], r["qps"], f"leaves={r['params']['maxLeavesToVisit']}") for r in nmslib_vp_res],
+            "color": (0.22, 0.56, 0.24),
+            "marker": "triangle",
+            "draw_pareto": True,
+        },
+    ]
+    return [s for s in series if s["points"]]
+
+
+def render_proximity_grid(data_by_dist, figures_dir):
+    """Renders a 2x3 Spatial Proximity grid (rows: distributions, cols: dimensions) with one top legend."""
+    figures_dir = Path(figures_dir)
+    figures_dir.mkdir(parents=True, exist_ok=True)
+    dists = [d for d in ("uniform", "clustered") if d in data_by_dist]
+    if not dists:
+        return
+    dims = sorted(
+        {int(k.replace("d", "")) for d in dists for k in data_by_dist[d].keys()}
+    )
+    if not dims:
+        return
+
+    panels = []
+    for dist in dists:
+        row_panels = []
+        for dim in dims:
+            alg_data = data_by_dist[dist].get(f"d{dim}", {})
+            series = _build_proximity_series(
+                alg_data.get("VORTEX", []),
+                alg_data.get("KD-Tree", []),
+                alg_data.get("KMeans-Tree", []),
+                alg_data.get("VP-Tree", []),
+            )
+            row_panels.append({
+                "series_list": series,
+                "log_x": False,
+                "log_y": True,
+                "x_limits": (0.80, 1.0),
+                "y_limits": (1e5, 1e6),
+                "x_is_percent": True,
+                "y_is_percent": False,
+            })
+        panels.append(row_panels)
+
+    render_chart_grid(
+        panels=panels,
+        output_path=str(figures_dir / "ann_proximity_grid.pdf"),
+        row_labels=[d.capitalize() for d in dists],
+        col_labels=[f"d = {dim}" for dim in dims],
+        x_label="Spatial Proximity",
+        y_label="QPS (log scale)",
+        width=1480,
+        height=840,
+        share_x=True,
+        share_y=True,
+        label_font_size=24,
+        tick_font_size=16,
+        header_font_size=24,
+        legend_font_size=21,
+    )
+
+
 def render_pareto_charts(vortex_res, flann_kd_res, flann_km_res, nmslib_vp_res, dist, dim, n_train, figures_dir):
     figures_dir = Path(figures_dir)
     figures_dir.mkdir(parents=True, exist_ok=True)
@@ -316,80 +404,50 @@ def render_pareto_charts(vortex_res, flann_kd_res, flann_km_res, nmslib_vp_res, 
             "draw_pareto": True,
         },
     ]
+    series_recall = [s for s in series_recall if s["points"]]
 
     chart_recall_path = figures_dir / f"qps_vs_recall_{dist}_d{dim}.pdf"
     render_chart(
         series_list=series_recall,
-        title=f"Recall@1 vs QPS ({dist.capitalize()}, d={dim}, N={n_train:,})",
-        x_label="Recall@1 [Higher is Better]",
-        y_label="Queries Per Second (QPS) [Higher is Better]",
+        title="",
+        x_label="Recall@1",
+        y_label="QPS (log scale)",
         output_path=str(chart_recall_path),
-        width=1050,
-        height=680,
+        width=900,
+        height=580,
         log_x=False,
         log_y=True,
         x_limits=(0.0, 1.0),
         y_limits=(1e5, 1e7),
         x_is_percent=True,
         y_is_percent=False,
-        title_font_size=24,
-        label_font_size=18,
-        tick_font_size=15,
-        legend_font_size=15,
+        label_font_size=22,
+        tick_font_size=19,
+        legend_font_size=19,
         legend_loc="auto",
     )
 
     # 2. Spatial Proximity vs QPS (QPS on Y-axis)
-    series_prox = [
-        {
-            "name": "VORTEX",
-            "points": [(r["avg_proximity"], r["qps"], f"eps={r['params']['epsilon']}") for r in vortex_res],
-            "color": (0.83, 0.18, 0.18),
-            "marker": "circle",
-            "draw_pareto": True,
-        },
-        {
-            "name": "KD-Tree",
-            "points": [(r["avg_proximity"], r["qps"], f"chk={r['params']['checks']}") for r in flann_kd_res],
-            "color": (0.10, 0.46, 0.82),
-            "marker": "square",
-            "draw_pareto": True,
-        },
-        {
-            "name": "KMeans-Tree",
-            "points": [(r["avg_proximity"], r["qps"], f"chk={r['params']['checks']}") for r in flann_km_res],
-            "color": (0.96, 0.49, 0.0),
-            "marker": "diamond",
-            "draw_pareto": True,
-        },
-        {
-            "name": "VP-Tree",
-            "points": [(r["avg_proximity"], r["qps"], f"leaves={r['params']['maxLeavesToVisit']}") for r in nmslib_vp_res],
-            "color": (0.22, 0.56, 0.24),
-            "marker": "triangle",
-            "draw_pareto": True,
-        },
-    ]
+    series_prox = _build_proximity_series(vortex_res, flann_kd_res, flann_km_res, nmslib_vp_res)
 
     chart_prox_path = figures_dir / f"qps_vs_proximity_{dist}_d{dim}.pdf"
     render_chart(
         series_list=series_prox,
-        title=f"Spatial Proximity vs QPS ({dist.capitalize()}, d={dim}, N={n_train:,})",
-        x_label="Spatial Proximity [Higher is Better]",
-        y_label="Queries Per Second (QPS) [Higher is Better]",
+        title="",
+        x_label="Spatial Proximity",
+        y_label="QPS (log scale)",
         output_path=str(chart_prox_path),
-        width=1050,
-        height=680,
+        width=900,
+        height=580,
         log_x=False,
         log_y=True,
         x_limits=(0.80, 1.0),
         y_limits=(1e5, 1e7),
         x_is_percent=True,
         y_is_percent=False,
-        title_font_size=24,
-        label_font_size=18,
-        tick_font_size=15,
-        legend_font_size=15,
+        label_font_size=22,
+        tick_font_size=19,
+        legend_font_size=19,
         legend_loc="auto",
     )
 
@@ -498,9 +556,9 @@ def run_synthetic_benchmark(quick=False, scale="10k", dims=(32, 64, 128), distri
         render_grouped_bar_chart(
             categories=dim_labels,
             series_dict=indexing_times_by_alg,
-            title=f"Indexing Time Comparison ({dist.capitalize()} Distribution, N=10,000)",
-            x_label="Ambient Dimension",
-            y_label="Index Build Time (Seconds) [Lower is Better]",
+            title="",
+            x_label="Dimension",
+            y_label="Build Time (s)",
             output_path=str(hist_time_path),
             unit="s",
             log_y=False
@@ -510,13 +568,15 @@ def run_synthetic_benchmark(quick=False, scale="10k", dims=(32, 64, 128), distri
         render_grouped_bar_chart(
             categories=dim_labels,
             series_dict=memory_footprints_by_alg,
-            title=f"Index Size Comparison ({dist.capitalize()} Distribution, N=10,000)",
-            x_label="Ambient Dimension",
-            y_label="Index Size (MB) [Lower is Better]",
+            title="",
+            x_label="Dimension",
+            y_label="Index Size (MB)",
             output_path=str(hist_mem_path),
             unit="MB",
             log_y=False
         )
+
+    render_proximity_grid(all_results, figures_dir)
 
     # Save raw JSON results
     json_path = Path("results/ann_synthetic_benchmark_results.json")
@@ -561,6 +621,7 @@ This report evaluates **VORTEX** against **KD-Tree** (FLANN), **KMeans-Tree** (F
 - Clustered d=32: [Recall vs QPS](figures/qps_vs_recall_clustered_d32.pdf) | [Proximity vs QPS](figures/qps_vs_proximity_clustered_d32.pdf)
 - Clustered d=64: [Recall vs QPS](figures/qps_vs_recall_clustered_d64.pdf) | [Proximity vs QPS](figures/qps_vs_proximity_clustered_d64.pdf)
 - Clustered d=128: [Recall vs QPS](figures/qps_vs_recall_clustered_d128.pdf) | [Proximity vs QPS](figures/qps_vs_proximity_clustered_d128.pdf)
+- Grouped Spatial Proximity Grid: [ann_proximity_grid.pdf](figures/ann_proximity_grid.pdf)
 
 ### 3.2 Indexing Time & Memory Footprint Histograms
 
@@ -577,7 +638,7 @@ This report evaluates **VORTEX** against **KD-Tree** (FLANN), **KMeans-Tree** (F
     print(f"Saved benchmark markdown report to {report_path}")
 
 
-def replot_from_json(json_path="results/ann_synthetic_benchmark_results.json", figures_dir="results/figures"):
+def replot_from_json(json_path="results/ann_synthetic_benchmark_results.json", figures_dir="results/figures", omit=None):
     json_p = Path(json_path)
     if not json_p.exists():
         print(f"Error: {json_p} does not exist.")
@@ -585,13 +646,23 @@ def replot_from_json(json_path="results/ann_synthetic_benchmark_results.json", f
     with open(json_p, "r") as f:
         data = json.load(f)
 
+    omit_set = {o.strip() for o in (omit or []) if o.strip()}
+    if omit_set:
+        for dim_dict in data.values():
+            for alg_data in dim_dict.values():
+                for alg_name in list(alg_data.keys()):
+                    if alg_name in omit_set:
+                        del alg_data[alg_name]
+
     fig_p = Path(figures_dir)
     fig_p.mkdir(parents=True, exist_ok=True)
 
+    active_algs = [a for a in ("VORTEX", "KD-Tree", "KMeans-Tree", "VP-Tree") if a not in omit_set]
+
     for dist, dim_dict in data.items():
         dim_labels = []
-        indexing_times_by_alg = {"VORTEX": [], "KD-Tree": [], "KMeans-Tree": [], "VP-Tree": []}
-        memory_footprints_by_alg = {"VORTEX": [], "KD-Tree": [], "KMeans-Tree": [], "VP-Tree": []}
+        indexing_times_by_alg = {a: [] for a in active_algs}
+        memory_footprints_by_alg = {a: [] for a in active_algs}
 
         for d_key, alg_data in dim_dict.items():
             dim = int(d_key.replace("d", ""))
@@ -605,23 +676,26 @@ def replot_from_json(json_path="results/ann_synthetic_benchmark_results.json", f
             render_pareto_charts(vortex_res, kd_res, km_res, vp_res, dist, dim, 10000, fig_p)
 
             v_mid = vortex_res[len(vortex_res) // 2] if vortex_res else {}
-            indexing_times_by_alg["VORTEX"].append(v_mid.get("build_time_s", 0))
-            indexing_times_by_alg["KD-Tree"].append(kd_res[0]["build_time_s"] if kd_res else 0)
-            indexing_times_by_alg["KMeans-Tree"].append(km_res[0]["build_time_s"] if km_res else 0)
-            indexing_times_by_alg["VP-Tree"].append(vp_res[0]["build_time_s"] if vp_res else 0)
-
-            memory_footprints_by_alg["VORTEX"].append(v_mid.get("mem_mb", 0))
-            memory_footprints_by_alg["KD-Tree"].append(kd_res[0]["mem_mb"] if kd_res else 0)
-            memory_footprints_by_alg["KMeans-Tree"].append(km_res[0]["mem_mb"] if km_res else 0)
-            memory_footprints_by_alg["VP-Tree"].append(vp_res[0]["mem_mb"] if vp_res else 0)
+            if "VORTEX" in indexing_times_by_alg:
+                indexing_times_by_alg["VORTEX"].append(v_mid.get("build_time_s", 0))
+                memory_footprints_by_alg["VORTEX"].append(v_mid.get("mem_mb", 0))
+            if "KD-Tree" in indexing_times_by_alg:
+                indexing_times_by_alg["KD-Tree"].append(kd_res[0]["build_time_s"] if kd_res else 0)
+                memory_footprints_by_alg["KD-Tree"].append(kd_res[0]["mem_mb"] if kd_res else 0)
+            if "KMeans-Tree" in indexing_times_by_alg:
+                indexing_times_by_alg["KMeans-Tree"].append(km_res[0]["build_time_s"] if km_res else 0)
+                memory_footprints_by_alg["KMeans-Tree"].append(km_res[0]["mem_mb"] if km_res else 0)
+            if "VP-Tree" in indexing_times_by_alg:
+                indexing_times_by_alg["VP-Tree"].append(vp_res[0]["build_time_s"] if vp_res else 0)
+                memory_footprints_by_alg["VP-Tree"].append(vp_res[0]["mem_mb"] if vp_res else 0)
 
         # Histograms
         render_grouped_bar_chart(
             categories=dim_labels,
             series_dict=indexing_times_by_alg,
-            title=f"Indexing Time Comparison ({dist.capitalize()} Distribution, N=10,000)",
-            x_label="Ambient Dimension",
-            y_label="Index Build Time (Seconds) [Lower is Better]",
+            title="",
+            x_label="Dimension",
+            y_label="Build Time (s)",
             output_path=str(fig_p / f"indexing_time_comparison_{dist}.pdf"),
             unit="s",
             log_y=False
@@ -629,13 +703,15 @@ def replot_from_json(json_path="results/ann_synthetic_benchmark_results.json", f
         render_grouped_bar_chart(
             categories=dim_labels,
             series_dict=memory_footprints_by_alg,
-            title=f"Index Size Comparison ({dist.capitalize()} Distribution, N=10,000)",
-            x_label="Ambient Dimension",
-            y_label="Index Size (MB) [Lower is Better]",
+            title="",
+            x_label="Dimension",
+            y_label="Index Size (MB)",
             output_path=str(fig_p / f"memory_footprint_comparison_{dist}.pdf"),
             unit="MB",
             log_y=False
         )
+
+    render_proximity_grid(data, fig_p)
 
     print(f"Successfully replotted all figures to {fig_p} from {json_path}")
 
@@ -647,11 +723,13 @@ def main():
     parser.add_argument("--dims", type=str, default="32,64,128", help="Dimensions to benchmark.")
     parser.add_argument("--distributions", type=str, default="uniform,clustered", help="Distributions to benchmark.")
     parser.add_argument("--replot", action="store_true", help="Re-render all plots from existing JSON results without re-running benchmark.")
+    parser.add_argument("--omit", type=str, default="", help="Comma-separated algorithm names to omit when replotting (e.g. 'VP-Tree').")
 
     args = parser.parse_args()
 
     if args.replot:
-        replot_from_json()
+        omit_list = [o.strip() for o in args.omit.split(",") if o.strip()]
+        replot_from_json(omit=omit_list)
         return
 
     dims = [int(d.strip()) for d in args.dims.split(",") if d.strip()]
